@@ -1,0 +1,12 @@
+{
+  "name": "iht-pump-test",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/calc.test.cjs && playwright test",
+    "test:calc": "node --test tests/calc.test.cjs",
+    "test:ui": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}

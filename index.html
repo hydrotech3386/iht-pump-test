@@ -1,0 +1,1054 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pump Tests — Ipoh Hydrotech</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#16213e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Pump Tests">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+:root{
+  --bg:#1a1a2e; --card:#16213e; --raise:#0f3460; --field:#0e1730; --line:#3a4a6b;
+  --ink:#f2f4f8; --muted:#a9b3c6; --red:#e94560; --ok:#4cd28a; --warn:#ffb454;
+  --r:12px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0}
+body{font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:var(--ink);background:var(--bg);min-height:100vh;overflow-wrap:anywhere}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+h2,h3,p{margin:0}
+[hidden]{display:none!important}
+header{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:2px solid var(--raise);padding-top:env(safe-area-inset-top)}
+.hrow{display:flex;align-items:center;gap:6px;min-height:56px;padding:0 8px}
+.hrow h1{flex:1;min-width:0;margin:0;font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hrow h1.brand{color:var(--red);padding-left:8px}
+.hback{width:44px;height:44px;flex:none;border:0;background:none;font-size:26px;line-height:1;border-radius:10px}
+.saved{flex:none;font-size:12px;color:var(--ok);padding-right:4px}
+.saved.busy{color:var(--muted)}
+.saved.off{color:var(--warn)}
+.hbtn{flex:none;min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:none;font-size:13px;font-weight:600}
+main{padding:12px;padding-bottom:calc(28px + env(safe-area-inset-bottom));max-width:720px;margin:0 auto}
+.card{background:var(--card);border-radius:var(--r);padding:14px;margin-bottom:12px}
+.card>h2{font-size:15px;font-weight:700;margin-bottom:12px;display:flex;align-items:center;gap:8px}
+.card>h2::before{content:"";width:4px;height:16px;border-radius:2px;background:var(--red)}
+.note{font-size:13px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.f{min-width:0;display:flex;flex-direction:column}
+.f.full{grid-column:1/-1}
+.f label{display:block;font-size:13px;color:var(--muted);margin-bottom:5px;font-weight:600}
+input.in,select.in,textarea.in{width:100%;min-height:48px;padding:10px 12px;background:var(--field);border:1px solid var(--line);border-radius:10px;font-size:16px;outline:none}
+textarea.in{min-height:96px;resize:vertical}
+.in:focus{border-color:var(--red);box-shadow:0 0 0 2px rgba(233,69,96,.3)}
+.in.bad{border-color:var(--red);background:#3a1424;box-shadow:0 0 0 2px rgba(233,69,96,.35)}
+.btn{display:block;width:100%;min-height:50px;padding:10px 14px;border:0;border-radius:10px;background:var(--raise);font-weight:700;text-align:center}
+.btn.primary{background:var(--red);color:#fff}
+.btn.ghost{background:none;border:1px solid var(--line)}
+.btn.danger{background:none;border:1px solid var(--red);color:#ff8a9d}
+.btn+.btn{margin-top:8px}
+.err{color:#ff8a9d;font-size:14px;margin:10px 0 0;min-height:20px}
+.link{display:block;width:100%;min-height:44px;margin-top:6px;border:0;background:none;color:var(--muted);font-size:14px;text-decoration:underline}
+.list{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.item{display:flex;align-items:stretch;background:var(--card);border-radius:var(--r);overflow:hidden}
+.item .main{flex:1;min-width:0;padding:13px 14px;border:0;background:none;text-align:left}
+.item .t{font-weight:700;font-size:16px}
+.item .s{font-size:13px;color:var(--muted);margin-top:2px}
+.item .side{display:flex;flex-direction:column;border-left:1px solid var(--line)}
+.item .side button{flex:1;min-height:44px;min-width:64px;border:0;background:none;font-size:13px;color:var(--muted);font-weight:600}
+.pill{display:inline-block;margin-top:6px;font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:rgba(255,180,84,.16);color:var(--warn)}
+.pill.ok{background:rgba(76,210,138,.15);color:var(--ok)}
+.pill.mid{background:rgba(233,69,96,.15);color:#ff8a9d}
+.grp{font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;margin:18px 2px 8px}
+.grp:first-child{margin-top:4px}
+.empty{text-align:center;color:var(--muted);padding:34px 16px}
+.outs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
+.outs div{background:var(--field);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--muted)}
+.outs b{display:block;font-size:16px;color:var(--ink);font-weight:700}
+.seg{display:flex;gap:8px}
+.seg button{flex:1;min-height:48px;border:1px solid var(--line);border-radius:10px;background:var(--field);font-weight:700}
+.seg button[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
+canvas.sig{display:block;width:100%;height:140px;background:#fff;border-radius:10px;touch-action:none}
+.rowbtns{display:flex;gap:8px;margin-top:8px}
+.rowbtns .btn{flex:1}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;background:#000;color:#fff;padding:10px 16px;border-radius:99px;font-size:14px;max-width:90vw;text-align:center}
+.sheetwrap{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.65);display:flex;align-items:flex-end;justify-content:center}
+.sheet{width:100%;max-width:720px;background:var(--card);border-radius:16px 16px 0 0;padding:18px 14px calc(16px + env(safe-area-inset-bottom));max-height:90vh;overflow:auto}
+.sheet h3{font-size:17px;margin-bottom:8px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast" hidden></div>
+<script src="vendor/jspdf.umd.min.js"></script>
+<script src="vendor/firebase-app-compat.js"></script>
+<script src="vendor/firebase-auth-compat.js"></script>
+<script src="vendor/firebase-database-compat.js"></script>
+<script src="js/calc.js"></script>
+<script src="js/pdf.js"></script>
+<script>
+'use strict';
+const C = window.IHTCalc;
+const FB_CONFIG = {
+  apiKey: 'AIzaSyA1JmQRqaBE3qPNAh1l6zFyQdgYlo0N19c',
+  authDomain: 'iht-project-schedule.firebaseapp.com',
+  databaseURL: 'https://iht-project-schedule-default-rtdb.asia-southeast1.firebasedatabase.app',
+  projectId: 'iht-project-schedule',
+  storageBucket: 'iht-project-schedule.firebasestorage.app',
+  messagingSenderId: '927981622689',
+  appId: '1:927981622689:web:8955bab23c76489e42e7e0'
+};
+const COMPANY = 'Ipoh Hydrotech Engineering Sdn Bhd';
+const TYPE_LABEL = { perf: 'Performance', align: 'Alignment', vib: 'Vibration', earth: 'Earthing' };
+const app = document.getElementById('app');
+const params = new URLSearchParams(location.search);
+const E2E = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && params.has('e2e');
+const SEED_PROJECTS = {
+  'demo-mawar': { id: 'demo-mawar', name: 'Taman Mawar Tank', client: 'Example Developer Sdn Bhd', site: 'Lot 12, Jalan Mawar, Ipoh', status: 'active', projectType: 'Water tank' },
+  'demo-booster': { id: 'demo-booster', name: 'Kampung Air Booster', client: 'Sample Council', site: 'Jalan Bukit, Kampar', status: 'active', projectType: 'Booster' }
+};
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const clone = o => JSON.parse(JSON.stringify(o));
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const dmy = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? m[3] + '/' + m[2] + '/' + m[1] : (iso || ''); };
+const $ = (s, el = document) => el.querySelector(s);
+const live = list => (list || []).filter(x => x && !x.deleted);
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.hidden = true, 2800);
+}
+
+/* ---------- IndexedDB: the phone's working copy ---------- */
+let dbh, opening = null;
+function openDB() {
+  if (opening) return opening;
+  opening = new Promise((res, rej) => {
+    const r = indexedDB.open('iht-pump-test', 1);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if (!d.objectStoreNames.contains('projects')) d.createObjectStore('projects', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('pumpSets')) d.createObjectStore('pumpSets', { keyPath: 'id' }).createIndex('projectId', 'projectId');
+      if (!d.objectStoreNames.contains('records')) d.createObjectStore('records', { keyPath: 'id' }).createIndex('projectId', 'projectId');
+    };
+    r.onsuccess = () => { dbh = r.result; dbh.onversionchange = () => dbh.close(); res(); };
+    r.onerror = () => rej(r.error);
+  }).finally(() => { opening = null; });
+  return opening;
+}
+const req = async (store, mode, fn) => {
+  if (!dbh) await openDB();
+  return new Promise((res, rej) => {
+    const t = dbh.transaction(store, mode);
+    let out;
+    const q = fn(t.objectStore(store));
+    q.onsuccess = () => { out = q.result; };
+    t.oncomplete = () => res(out);
+    t.onerror = t.onabort = () => rej(t.error || new Error('Storage was interrupted'));
+  });
+};
+const get = (s, id) => req(s, 'readonly', o => o.get(id));
+const put = (s, v) => req(s, 'readwrite', o => o.put(v));
+const del = (s, id) => req(s, 'readwrite', o => o.delete(id));
+const all = s => req(s, 'readonly', o => o.getAll());
+const by = (s, ix, v) => req(s, 'readonly', o => o.index(ix).getAll(v));
+const isDirty = rec => !!rec && (!rec.syncedAt || (rec.updatedAt || 0) > rec.syncedAt || rec.deleted);
+
+/* ---------- Cloud: Firebase, or an in-memory stand-in for tests ---------- */
+let cloud, me = null, online = false, syncErr = '', pendingN = 0, syncT = null;
+function createMemoryCloud(seed) {
+  const data = { 'pm/projects': clone(seed), 'pm/tests/pumpSets': {}, 'pm/tests/records': {} };
+  const children = [];
+  const conns = [];
+  const values = [];
+  const api = {
+    online: true,
+    setOnline(v) { this.online = v; conns.forEach(cb => cb(v)); },
+    listenValue(path, cb) { values.push({ path, cb }); cb(clone(data[path] || {})); },
+    listenChildren(path, hnd) {
+      children.push({ path, hnd });
+      const bag = data[path] || {};
+      Object.keys(bag).forEach(id => hnd.added(id, clone(bag[id])));
+    },
+    listenConn(cb) { conns.push(cb); cb(this.online); },
+    async set(path, val) {
+      if (!this.online) { const e = new Error('offline'); e.code = 'OFFLINE'; throw e; }
+      const parts = path.split('/');
+      const id = parts.pop();
+      const parent = parts.join('/');
+      const bag = data[parent] || (data[parent] = {});
+      const existed = Object.prototype.hasOwnProperty.call(bag, id);
+      bag[id] = clone(val);
+      children.filter(l => l.path === parent).forEach(l => {
+        if (existed) l.hnd.changed(id, clone(bag[id]));
+        else l.hnd.added(id, clone(bag[id]));
+      });
+    },
+    dump() { return clone(data); }
+  };
+  return api;
+}
+function createFirebaseCloud() {
+  let auth, fdb;
+  return {
+    async init() {
+      if (!firebase.apps.length) firebase.initializeApp(FB_CONFIG);
+      auth = firebase.auth();
+      fdb = firebase.database();
+      this.auth = auth;
+    },
+    onAuth(cb) { auth.onAuthStateChanged(cb); },
+    async signIn(email, pass) { await auth.signInWithEmailAndPassword(email, pass); },
+    async create(email, pass) { return auth.createUserWithEmailAndPassword(email, pass); },
+    async reset(email) { await auth.sendPasswordResetEmail(email); },
+    async signOut() { await auth.signOut(); },
+    currentUser() { return auth.currentUser; },
+    async userOnce(uid) { const s = await fdb.ref('pm/users/' + uid).once('value'); return s.val(); },
+    async userSet(uid, rec) { await fdb.ref('pm/users/' + uid).set(rec); },
+    async userUpdate(uid, rec) { await fdb.ref('pm/users/' + uid).update(rec); },
+    listenValue(path, cb) {
+      const ref = fdb.ref(path);
+      ref.on('value', s => cb(s.val() || {}), e => { syncErr = e.code || e.message; paintStatus(); });
+    },
+    listenChildren(path, hnd) {
+      const ref = fdb.ref(path);
+      ref.on('child_added', s => hnd.added(s.key, s.val()));
+      ref.on('child_changed', s => hnd.changed(s.key, s.val()));
+      ref.on('child_removed', s => hnd.removed(s.key));
+    },
+    listenConn(cb) { fdb.ref('.info/connected').on('value', s => cb(!!s.val())); },
+    async set(path, val) { await fdb.ref(path).set(val); }
+  };
+}
+
+async function replaceProjects(allProjects) {
+  const ids = new Set();
+  for (const id of Object.keys(allProjects || {})) {
+    const p = allProjects[id];
+    if (!p || typeof p !== 'object') continue;
+    const rec = Object.assign({ id: id }, p, { id: p.id || id });
+    ids.add(rec.id);
+    await put('projects', rec);
+  }
+  for (const p of await all('projects')) if (!ids.has(p.id)) await del('projects', p.id);
+}
+async function mergeRemote(store, id, val) {
+  if (!val) return;
+  const rec = await get(store, id);
+  if (val.deleted) {
+    if (rec) await del(store, id);
+    remoteChanged();
+    return;
+  }
+  if (rec && isDirty(rec)) return;
+  const next = Object.assign({}, val, { id: id, syncedAt: val.updatedAt || Date.now() });
+  await put(store, next);
+  remoteChanged();
+}
+function startSync() {
+  cloud.listenValue('pm/projects', allProjects => { replaceProjects(allProjects).then(remoteChanged).catch(e => console.warn(e)); });
+  ['pumpSets', 'records'].forEach(store => {
+    cloud.listenChildren('pm/tests/' + store, {
+      added: (id, v) => mergeRemote(store, id, v),
+      changed: (id, v) => mergeRemote(store, id, v),
+      removed: id => mergeRemote(store, id, { deleted: true })
+    });
+  });
+  cloud.listenConn(v => { online = v; paintStatus(); if (v) scheduleSync(0); });
+  scanPending();
+}
+async function scanPending() {
+  let n = 0;
+  for (const s of ['pumpSets', 'records']) for (const o of await all(s)) if (isDirty(o)) n++;
+  pendingN = n;
+  paintStatus();
+}
+function paintStatus() {
+  document.querySelectorAll('#saved').forEach(el => {
+    let t, c = '';
+    if (flushing) { t = 'Saving…'; c = 'busy'; }
+    else if (!online) { t = pendingN ? 'Offline · ' + pendingN + ' waiting' : 'Offline'; c = 'off'; }
+    else if (syncErr && pendingN) { t = 'Sync problem · ' + pendingN + ' waiting'; c = 'off'; }
+    else if (pendingN) { t = 'Syncing ' + pendingN; c = 'busy'; }
+    else t = 'Synced';
+    el.textContent = t;
+    el.className = 'saved ' + c;
+  });
+}
+function scheduleSync(ms) {
+  clearTimeout(syncT);
+  syncT = setTimeout(() => { pushAll().catch(e => { syncErr = e.message; paintStatus(); }); }, ms == null ? 800 : ms);
+}
+async function pushAll() {
+  await flush();
+  if (!me || !online) { await scanPending(); return; }
+  syncErr = '';
+  for (const store of ['pumpSets', 'records']) {
+    for (const obj of await all(store)) {
+      if (!isDirty(obj)) continue;
+      const sentAt = obj.updatedAt;
+      const payload = clone(obj);
+      delete payload.syncedAt;
+      try {
+        await cloud.set('pm/tests/' + store + '/' + obj.id, payload);
+        const now = await get(store, obj.id);
+        if (!now) continue;
+        if (now.deleted) { await del(store, obj.id); continue; }
+        if (now.updatedAt === sentAt) now.syncedAt = sentAt;
+        await put(store, now);
+      } catch (e) {
+        syncErr = e.code || e.message || String(e);
+      }
+    }
+  }
+  await scanPending();
+  if (pendingN && online) scheduleSync(20000);
+}
+
+let pending = null, timer = null, flushing = false;
+function queueSave(store, obj) {
+  obj.updatedAt = Date.now();
+  obj.updatedBy = me && me.email;
+  pending = { store, obj };
+  paintStatus();
+  clearTimeout(timer);
+  timer = setTimeout(flush, 250);
+}
+async function flush() {
+  clearTimeout(timer);
+  if (!pending) return;
+  const job = pending;
+  pending = null;
+  flushing = true;
+  job.obj.updatedAt = Date.now();
+  try { await put(job.store, job.obj); scheduleSync(); }
+  catch (e) { toast('Could not save: ' + e.message); }
+  flushing = false;
+  await scanPending();
+}
+addEventListener('pagehide', () => { flush(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+
+let remoteT = null;
+function remoteChanged() {
+  clearTimeout(remoteT);
+  remoteT = setTimeout(() => {
+    if (!me) return;
+    const a = document.activeElement;
+    if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+    if ($('.sheetwrap')) return;
+    const hash = location.hash || '#/';
+    if (hash.startsWith('#/t/') || hash.startsWith('#/s/')) return;
+    route(true);
+  }, 300);
+}
+
+/* ---------- Router ---------- */
+let routeToken = 0, cur = {};
+async function route(keepScroll) {
+  if (!me) return;
+  const my = ++routeToken;
+  await flush();
+  const parts = (location.hash || '#/').split('/');
+  const kind = parts[1] || '';
+  const a = parts[2] || '';
+  const b = parts[3] || '';
+  try {
+    if (kind === 'p') await renderProject(a, my);
+    else if (kind === 's') await renderSet(a, b, my);
+    else if (kind === 't') await renderTest(a, my);
+    else await renderHome(my);
+    if (my === routeToken && keepScroll !== true) scrollTo(0, 0);
+    paintStatus();
+  } catch (e) {
+    console.error(e);
+    app.innerHTML = '<main><div class="empty">Something went wrong: ' + esc(e.message) + '<br><br>Your saved work is still on this phone.</div><button class="btn primary" id="reload">Reload</button></main>';
+    $('#reload').onclick = () => location.reload();
+  }
+}
+addEventListener('hashchange', () => route());
+const go = h => { location.hash = h; };
+function head(title, back) {
+  return '<header><div class="hrow">' + (back ? '<button class="hback" id="bk" aria-label="Back">‹</button>' : '') +
+    '<h1' + (back ? '' : ' class="brand"') + '>' + esc(title) + '</h1><span class="saved" id="saved"></span>' +
+    (back ? '' : '<button class="hbtn" id="so">Sign out</button>') + '</div></header>';
+}
+function sheet(html) {
+  const o = document.createElement('div');
+  o.className = 'sheetwrap';
+  o.innerHTML = '<div class="sheet">' + html + '</div>';
+  document.body.append(o);
+  return o;
+}
+
+/* ---------- Sign in (same Project Management account) ---------- */
+const AUTH_ERR = {
+  'auth/invalid-email': 'Invalid email',
+  'auth/user-not-found': 'No such user',
+  'auth/wrong-password': 'Wrong password',
+  'auth/invalid-credential': 'Wrong email or password',
+  'auth/too-many-requests': 'Too many attempts, try later',
+  'auth/email-already-in-use': 'An account with this email already exists. Sign in instead.',
+  'auth/weak-password': 'Password must be at least 6 characters',
+  'auth/network-request-failed': 'No signal. You need signal to sign in the first time.'
+};
+const normRoles = r => Array.isArray(r.roles) ? r.roles.slice() : (r.role === 'editor' ? ['engineer'] : (r.role && r.role !== 'view' && r.role !== 'pending' ? [r.role] : []));
+let signupName = '', started = false;
+function renderLogin(signup) {
+  routeToken++;
+  app.innerHTML = head('Pump Tests', false).replace('<button class="hbtn" id="so">Sign out</button>', '') +
+    '<main><form class="card" id="lf"><h2>' + (signup ? 'Create account' : 'Sign in') + '</h2><div class="grid">' +
+    (signup ? '<div class="f full"><label for="ln">Name</label><input class="in" id="ln" autocomplete="name"></div>' : '') +
+    '<div class="f full"><label for="le">Email</label><input class="in" id="le" type="email" autocomplete="username" autocapitalize="none"></div>' +
+    '<div class="f full"><label for="lp">Password</label><input class="in" id="lp" type="password" autocomplete="' + (signup ? 'new-password' : 'current-password') + '"></div></div>' +
+    '<p class="err" id="lerr"></p><button class="btn primary">' + (signup ? 'Create account' : 'Sign in') + '</button>' +
+    (signup ? '' : '<button class="link" type="button" id="forgot">Forgot password</button>') +
+    '<button class="link" type="button" id="toggle">' + (signup ? 'Already have an account? Sign in' : 'New here? Create an account') + '</button></form>' +
+    '<p class="note">Use your Project Management login. New accounts need an admin to approve them there.</p></main>';
+  const err = m => { $('#lerr').textContent = m; };
+  $('#toggle').onclick = () => renderLogin(!signup);
+  $('#lf').onsubmit = async e => {
+    e.preventDefault(); err('');
+    const email = $('#le').value.trim(), pass = $('#lp').value;
+    try {
+      if (signup) {
+        const name = $('#ln').value.trim();
+        if (!name) return err('Enter your name');
+        signupName = name;
+        const c = await cloud.create(email, pass);
+        c.user.updateProfile({ displayName: name }).catch(() => {});
+      } else await cloud.signIn(email, pass);
+    } catch (x) { signupName = ''; err(AUTH_ERR[x.code] || 'Sign-in failed'); }
+  };
+  if (!signup) $('#forgot').onclick = async () => {
+    const email = $('#le').value.trim();
+    if (!email) return err('Enter your email first');
+    try { await cloud.reset(email); err('Password reset email sent.'); }
+    catch (x) { err(AUTH_ERR[x.code] || 'Could not send email'); }
+  };
+}
+function renderMessage(title, msg) {
+  routeToken++;
+  app.innerHTML = head('Pump Tests', false).replace('<button class="hbtn" id="so">Sign out</button>', '') +
+    '<main><div class="card"><h2>' + esc(title) + '</h2><p class="note" style="margin:8px 0 14px">' + esc(msg) + '</p>' +
+    '<button class="btn" id="again">Check again</button><button class="btn ghost" id="so2">Sign out</button></div></main>';
+  $('#again').onclick = () => location.reload();
+  $('#so2').onclick = () => cloud.signOut();
+}
+function startApp() {
+  if (started) return;
+  started = true;
+  startSync();
+  route();
+}
+async function onUser(u) {
+  if (!u) {
+    me = null;
+    if (started) { started = false; online = false; }
+    renderLogin(false);
+    return;
+  }
+  const key = 'pt-me-' + u.uid;
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem(key)); } catch (_) {}
+  if (cached && cached.roles && cached.roles.length) { me = cached; startApp(); }
+  else app.innerHTML = '<main><div class="empty">Checking your access…</div></main>';
+  try {
+    if (!cloud.currentUser() || cloud.currentUser().uid !== u.uid) return;
+    let rec = await cloud.userOnce(u.uid);
+    if (!rec) {
+      rec = { id: u.uid, email: u.email, roles: [], name: signupName || u.displayName || '' };
+      await cloud.userSet(u.uid, rec);
+      signupName = '';
+    }
+    const roles = normRoles(rec);
+    if (!Array.isArray(rec.roles)) await cloud.userUpdate(u.uid, { roles: roles, role: null });
+    if (!roles.length) {
+      localStorage.removeItem(key);
+      me = null;
+      if (started) started = false;
+      renderMessage('Waiting for access', u.email + ' is signed in, but an admin has not approved this account yet. Ask them to give you a role in the Project Management app, under Users.');
+      return;
+    }
+    me = { uid: u.uid, email: u.email, name: rec.name || u.displayName || '', roles: roles, isAdmin: roles.includes('admin') };
+    localStorage.setItem(key, JSON.stringify(me));
+    startApp();
+  } catch (e) {
+    console.warn(e);
+    if (!me) renderMessage('Could not check your access', 'Check your signal and try again. ' + (e.message || ''));
+  }
+}
+async function signOut() {
+  await flush();
+  await scanPending();
+  if (pendingN) return toast(pendingN + ' change' + (pendingN === 1 ? ' has' : 's have') + ' not synced yet. Connect to signal first.');
+  if (!confirm('Sign out of this phone? Drafts saved here will be removed from the phone. Synced tests stay in the cloud.')) return;
+  started = false;
+  await Promise.all(['projects', 'pumpSets', 'records'].map(s => req(s, 'readwrite', o => o.clear())));
+  localStorage.removeItem('pt-me-' + me.uid);
+  me = null;
+  await cloud.signOut();
+}
+
+/* ---------- Home ---------- */
+async function renderHome(my) {
+  const projects = (await all('projects')).filter(p => p && p.name);
+  projects.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const counts = {};
+  for (const r of live(await all('records'))) counts[r.projectId] = (counts[r.projectId] || 0) + 1;
+  if (my !== routeToken) return;
+  cur = {};
+  app.innerHTML = head('Pump Tests', false) + '<main>' +
+    '<div class="f" style="margin-bottom:12px"><label for="q">Find a project</label>' +
+    '<input class="in" id="q" data-testid="project-search" type="search" placeholder="Name, client or site" autocomplete="off"></div>' +
+    '<div id="plist"></div>' +
+    '<p class="note">Signed in as ' + esc(me.email) + '. Tests are saved on this phone first, then sync to Project Management when there is signal. Pick a project that already exists there.</p>' +
+    '</main>';
+  $('#so').onclick = signOut;
+  const draw = () => {
+    const q = $('#q').value.trim().toLowerCase();
+    const rows = projects.filter(p => !q || ((p.name || '') + ' ' + (p.client || '') + ' ' + (p.site || '')).toLowerCase().includes(q));
+    $('#plist').innerHTML = rows.length ? '<div class="list">' + rows.map(p =>
+      '<div class="item"><button class="main" data-testid="project" data-project="' + esc(p.id) + '">' +
+      '<div class="t">' + esc(p.name) + '</div>' +
+      '<div class="s">' + esc([p.client, p.site].filter(Boolean).join(' · ') || 'No client or site') + '</div>' +
+      '<span class="pill ok">' + (counts[p.id] || 0) + ' test' + ((counts[p.id] || 0) === 1 ? '' : 's') + '</span>' +
+      '</button></div>').join('') + '</div>' :
+      '<div class="empty">' + (projects.length ? 'No project matches.' : 'No projects on this phone yet. Open the app once with signal so the Project Management list can download.') + '</div>';
+    $('#plist').querySelectorAll('[data-project]').forEach(b => b.onclick = () => go('#/p/' + b.dataset.project));
+  };
+  $('#q').oninput = draw;
+  draw();
+}
+
+function statusOf(rec) {
+  const s = rec.signatures || {};
+  const n = ['contractor', 'witness', 'lap'].filter(k => s[k] && s[k].image).length;
+  if (n === 3) return { t: 'Signed', c: 'ok' };
+  if (n) return { t: 'Part signed', c: 'mid' };
+  return { t: 'Draft', c: '' };
+}
+function setLabel(s) {
+  if (!s) return 'Pump set';
+  const bits = ['Pump ' + (s.pumpNo || '?')];
+  if (s.pump && s.pump.make) bits.push(s.pump.make);
+  if (s.pump && s.pump.model) bits.push(s.pump.model);
+  return bits.join(' · ');
+}
+
+async function renderProject(id, my) {
+  const p = await get('projects', id);
+  if (!p) { location.replace('#/'); return; }
+  const sets = live(await by('pumpSets', 'projectId', id)).sort((a, b) => String(a.pumpNo).localeCompare(String(b.pumpNo), undefined, { numeric: true }));
+  const tests = live(await by('records', 'projectId', id)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  if (my !== routeToken) return;
+  cur = { project: p };
+  app.innerHTML = head(p.name, true) + '<main>' +
+    '<div class="card"><h2>Project</h2><p class="note">' + esc([p.client, p.site, p.projectType].filter(Boolean).join(' · ') || 'From Project Management') + '</p></div>' +
+    '<div class="grp">Pump sets</div>' +
+    '<div class="list">' + (sets.map(s => '<div class="item"><button class="main" data-set="' + esc(s.id) + '"><div class="t">' + esc(setLabel(s)) + '</div><div class="s">' +
+      esc([s.pump && s.pump.capacity && (s.pump.capacity + ' m3/h'), s.motor && s.motor.kW && (s.motor.kW + ' kW'), s.suctionDia && (s.suctionDia + '/' + (s.dischargeDia || '—') + ' mm')].filter(Boolean).join(' · ') || 'Details not filled in') +
+      '</div></button></div>').join('') || '<div class="empty">No pump sets yet. Add the pump, motor and pipes once, then the test forms reuse them.</div>') + '</div>' +
+    '<button class="btn primary" id="addSet" data-testid="add-pump">+ Pump set</button>' +
+    '<div class="grp">Tests</div>' +
+    '<div class="list">' + (tests.map(r => {
+      const st = statusOf(r);
+      const set = sets.find(s => s.id === r.pumpSetId);
+      return '<div class="item"><button class="main" data-test="' + esc(r.id) + '"><div class="t">' + esc(TYPE_LABEL[r.type] || r.type) + '</div><div class="s">' +
+        esc([dmy(r.date), set ? 'Pump ' + (set.pumpNo || '') : (r.type === 'earth' ? (r.rows || []).length + ' points' : '')].filter(Boolean).join(' · ')) +
+        '</div><span class="pill ' + st.c + '">' + st.t + '</span></button></div>';
+    }).join('') || '<div class="empty">No tests yet.</div>') + '</div>' +
+    '<div class="grid"><button class="btn" id="nperf" data-testid="new-perf">+ Performance</button><button class="btn" id="nalign" data-testid="new-align">+ Alignment</button>' +
+    '<button class="btn" id="nvib" data-testid="new-vib">+ Vibration</button><button class="btn" id="nearth" data-testid="new-earth">+ Earthing</button></div>' +
+    (syncErr ? '<p class="note" style="margin-top:12px">Cloud sync: ' + esc(syncErr) + '. Work stays on this phone. The pm/tests rules have to be deployed before the office can see it.</p>' : '') +
+    '</main>';
+  $('#bk').onclick = () => go('#/');
+  $('#addSet').onclick = () => newSet(p);
+  app.querySelectorAll('[data-set]').forEach(b => b.onclick = () => go('#/s/' + id + '/' + b.dataset.set));
+  app.querySelectorAll('[data-test]').forEach(b => b.onclick = () => go('#/t/' + b.dataset.test));
+  const needSet = () => { if (sets.length) return true; toast('Add a pump set first'); return false; };
+  $('#nperf').onclick = () => needSet() && newRecord(p, 'perf');
+  $('#nalign').onclick = () => needSet() && newRecord(p, 'align');
+  $('#nearth').onclick = () => newRecord(p, 'earth');
+  $('#nvib').onclick = () => {
+    if (!needSet()) return;
+    const o = sheet('<h3>How many pumps on this sheet?</h3><p class="note" style="margin-bottom:12px">The paper form is either two pumps or three.</p>' +
+      '<button class="btn primary" data-n="2">2 pumps</button><button class="btn" data-n="3">3 pumps</button><button class="btn ghost" id="vx">Cancel</button>');
+    $('#vx', o).onclick = () => o.remove();
+    o.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { o.remove(); newRecord(p, 'vib', +b.dataset.n); });
+  };
+}
+
+async function newSet(project) {
+  const s = {
+    id: uid(), projectId: project.id, pumpNo: '',
+    pump: { make: '', model: '', capacity: '', head: '' },
+    motor: { make: '', model: '', kW: '', maxAmp: '', pf: '', eff: '' },
+    inverter: { hz: '', eff: '' },
+    suctionDia: '', dischargeDia: '',
+    createdBy: me.uid, createdAt: Date.now(), updatedAt: Date.now()
+  };
+  await put('pumpSets', s);
+  scheduleSync();
+  go('#/s/' + project.id + '/' + s.id);
+}
+async function newRecord(project, type, vibCount) {
+  const sets = live(await by('pumpSets', 'projectId', project.id));
+  const rec = {
+    id: uid(), projectId: project.id, type: type, date: today(),
+    projectTitle: project.name || '', location: project.site || '', consultant: '', remarks: '',
+    pumpSetId: sets[0] ? sets[0].id : '',
+    signatures: {
+      contractor: { name: me.name || '', company: COMPANY, date: today(), image: '' },
+      witness: { name: '', company: '', date: '', image: '' },
+      lap: { name: '', company: 'Lembaga Air Perak', date: '', image: '' }
+    },
+    createdBy: me.uid, createdAt: Date.now(), updatedAt: Date.now()
+  };
+  if (type === 'perf') rec.points = C.emptyPoints();
+  if (type === 'align') {
+    const blank = () => ({ A: { top: '', side: '' }, B: { top: '', side: '' }, C: { top: '', side: '' }, D: { top: '', side: '' } });
+    rec.parallel = blank(); rec.angular = blank();
+  }
+  if (type === 'vib') {
+    const n = vibCount || 2;
+    rec.pumpCount = n;
+    rec.pumps = [];
+    for (let i = 0; i < n; i++) rec.pumps.push(C.emptyVibPump(sets[i] ? sets[i].id : (sets[0] ? sets[0].id : '')));
+  }
+  if (type === 'earth') rec.rows = [{ location: '', position: '', ohm: '' }, { location: '', position: '', ohm: '' }, { location: '', position: '', ohm: '' }];
+  await put('records', rec);
+  scheduleSync();
+  go('#/t/' + rec.id);
+}
+
+function field(id, label, value, key, opt) {
+  opt = opt || {};
+  return '<div class="f' + (opt.full ? ' full' : '') + '"><label for="' + id + '">' + esc(label) + '</label>' +
+    '<input class="in" id="' + id + '"' + (key ? ' data-k="' + esc(key) + '"' : '') +
+    (opt.type ? ' type="' + opt.type + '"' : '') + ' value="' + esc(value) + '"' +
+    (opt.mode ? ' inputmode="' + opt.mode + '"' : '') + (opt.test ? ' data-testid="' + opt.test + '"' : '') + ' autocomplete="off"></div>';
+}
+function bindKeys(obj, store) {
+  app.querySelectorAll('[data-k]').forEach(el => {
+    el.oninput = () => { obj[el.dataset.k] = el.value; queueSave(store, obj); };
+  });
+}
+
+async function renderSet(projectId, setId, my) {
+  const project = await get('projects', projectId);
+  const s = await get('pumpSets', setId);
+  if (!project || !s || s.deleted) { location.replace('#/p/' + projectId); return; }
+  if (my !== routeToken) return;
+  s.pump = s.pump || {}; s.motor = s.motor || {}; s.inverter = s.inverter || {};
+  cur = { set: s };
+  const nest = (group, key, id, label, mode) =>
+    '<div class="f"><label for="' + id + '">' + label + '</label><input class="in" id="' + id + '" data-g="' + group + '" data-gk="' + key + '" value="' + esc(s[group][key]) + '"' + (mode ? ' inputmode="decimal"' : '') + ' autocomplete="off"></div>';
+  app.innerHTML = head('Pump set', true) + '<main>' +
+    '<div class="card"><h2>Pump</h2><div class="grid">' +
+    field('pno', 'Pump no.', s.pumpNo, 'pumpNo') +
+    nest('pump', 'make', 'pmake', 'Make') + nest('pump', 'model', 'pmodel', 'Model') +
+    nest('pump', 'capacity', 'pcap', 'Capacity (m3/h)', 1) + nest('pump', 'head', 'phead', 'Head (m)', 1) +
+    '</div></div>' +
+    '<div class="card"><h2>Motor</h2><div class="grid">' +
+    nest('motor', 'make', 'mmake', 'Make') + nest('motor', 'model', 'mmodel', 'Model') +
+    nest('motor', 'kW', 'mkw', 'Power (kW)', 1) + nest('motor', 'maxAmp', 'mamp', 'Max amps', 1) +
+    nest('motor', 'pf', 'mpf', 'Power factor', 1) + nest('motor', 'eff', 'meff', 'Efficiency', 1) +
+    '</div><p class="note">Power factor and efficiency: enter 0.87 or 87. Both mean the same.</p></div>' +
+    '<div class="card"><h2>Inverter and pipes</h2><div class="grid">' +
+    nest('inverter', 'hz', 'ihz', 'Inverter Hz', 1) + nest('inverter', 'eff', 'ieff', 'Inverter efficiency', 1) +
+    field('sd', 'Suction diameter (mm)', s.suctionDia, 'suctionDia', { mode: 'decimal' }) +
+    field('dd', 'Discharge diameter (mm)', s.dischargeDia, 'dischargeDia', { mode: 'decimal' }) +
+    '</div></div>' +
+    '<button class="btn danger" id="delSet">Delete this pump set</button></main>';
+  $('#bk').onclick = () => go('#/p/' + projectId);
+  bindKeys(s, 'pumpSets');
+  app.querySelectorAll('[data-g]').forEach(el => {
+    el.oninput = () => { s[el.dataset.g][el.dataset.gk] = el.value; queueSave('pumpSets', s); };
+  });
+  $('#delSet').onclick = async () => {
+    if (!confirm('Delete this pump set? Tests that use it keep their readings, but the nameplate will be blank.')) return;
+    s.deleted = true;
+    await flush();
+    await put('pumpSets', s);
+    scheduleSync(0);
+    go('#/p/' + projectId);
+  };
+}
+
+/* ---------- Tests ---------- */
+function setOptions(sets, selected) {
+  return sets.map(s => '<option value="' + esc(s.id) + '"' + (s.id === selected ? ' selected' : '') + '>' + esc(setLabel(s)) + '</option>').join('') || '<option value="">No pump set</option>';
+}
+function specFrom(s) {
+  s = s || {};
+  const m = s.motor || {}, inv = s.inverter || {};
+  return { suctionDia: s.suctionDia, dischargeDia: s.dischargeDia, motorPf: m.pf, motorEff: m.eff, inverterEff: inv.eff };
+}
+function specBlurb(s) {
+  if (!s) return 'No pump set selected.';
+  const p = s.pump || {}, m = s.motor || {}, inv = s.inverter || {};
+  return [
+    [p.make, p.model].filter(Boolean).join(' '),
+    p.capacity && (p.capacity + ' m3/h'),
+    p.head && (p.head + ' m head'),
+    [m.make, m.model].filter(Boolean).join(' '),
+    m.kW && (m.kW + ' kW'),
+    m.pf && ('PF ' + m.pf),
+    m.eff && ('eff ' + m.eff),
+    inv.hz && (inv.hz + ' Hz'),
+    inv.eff && ('inverter ' + inv.eff),
+    (s.suctionDia || s.dischargeDia) && ((s.suctionDia || '—') + '/' + (s.dischargeDia || '—') + ' mm')
+  ].filter(Boolean).join(' · ') || 'Pump set details are still blank.';
+}
+function commonHead(rec) {
+  return '<div class="card"><h2>Header</h2><div class="grid">' +
+    field('ptitle', 'Project', rec.projectTitle, 'projectTitle', { full: true }) +
+    (rec.type === 'perf' ? field('loc', 'Location', rec.location, 'location', { full: true }) : '') +
+    (rec.type === 'perf' ? '' : field('con', 'Consultant', rec.consultant, 'consultant', { full: true })) +
+    field('dt', 'Date', rec.date, 'date', { type: 'date', full: true }) +
+    '</div></div>';
+}
+function sigHtml(rec) {
+  const witness = rec.type === 'earth' ? 'Verified by (M&E Consultant)' : 'Witnessed by (QP)';
+  const blocks = [
+    ['contractor', 'Contractor'],
+    ['witness', witness],
+    ['lap', 'LAP']
+  ];
+  return '<div class="grp">Signatures</div>' + blocks.map(([key, label]) => {
+    const sig = rec.signatures[key];
+    return '<div class="card"><h2>' + esc(label) + '</h2><div class="grid">' +
+      '<div class="f"><label>Name</label><input class="in" data-sig-field="' + key + '" data-sf="name" value="' + esc(sig.name) + '" autocomplete="off"></div>' +
+      '<div class="f"><label>Date</label><input class="in" data-sig-field="' + key + '" data-sf="date" type="date" value="' + esc(sig.date) + '"></div>' +
+      '<div class="f full"><label>Company</label><input class="in" data-sig-field="' + key + '" data-sf="company" value="' + esc(sig.company) + '" autocomplete="off"></div>' +
+      '</div><label class="note" for="pad-' + key + '">Sign with a finger</label>' +
+      '<canvas class="sig" id="pad-' + key + '" data-sig="' + key + '" data-testid="sig-' + key + '" width="480" height="140" aria-label="' + esc(label) + ' signature"></canvas>' +
+      '<button class="btn ghost" data-clear="' + key + '" type="button" style="margin-top:8px">Clear signature</button></div>';
+  }).join('');
+}
+function mountPads(rec) {
+  app.querySelectorAll('canvas[data-sig]').forEach(canvas => {
+    const key = canvas.dataset.sig;
+    const sig = rec.signatures[key];
+    const ctx = canvas.getContext('2d');
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const w = canvas.clientWidth || 320, h = 140;
+    canvas.width = Math.round(w * ratio);
+    canvas.height = Math.round(h * ratio);
+    const pen = () => {
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#14213d';
+    };
+    pen();
+    if (sig.image) {
+      const img = new Image();
+      img.onload = () => { pen(); ctx.drawImage(img, 0, 0, w, h); };
+      img.src = sig.image;
+    }
+    let drawing = false, last = null;
+    const pos = e => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); drawing = true; last = pos(e); };
+    canvas.onpointermove = e => {
+      if (!drawing) return;
+      const p = pos(e);
+      ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+      last = p;
+    };
+    const finish = () => {
+      if (!drawing) return;
+      drawing = false;
+      sig.image = canvas.toDataURL('image/png');
+      queueSave('records', rec);
+    };
+    canvas.onpointerup = finish;
+    canvas.onpointercancel = finish;
+  });
+  app.querySelectorAll('[data-clear]').forEach(b => b.onclick = () => {
+    const key = b.dataset.clear;
+    rec.signatures[key].image = '';
+    queueSave('records', rec);
+    const canvas = app.querySelector('canvas[data-sig="' + key + '"]');
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+  });
+  app.querySelectorAll('[data-sig-field]').forEach(el => {
+    el.oninput = () => { rec.signatures[el.dataset.sigField][el.dataset.sf] = el.value; queueSave('records', rec); };
+  });
+}
+async function savePdf(rec) {
+  await flush();
+  const project = await get('projects', rec.projectId);
+  const sets = live(await by('pumpSets', 'projectId', rec.projectId));
+  const doc = window.IHTPDF.build(rec, { project: project, pumpSets: sets });
+  const safe = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'test';
+  const name = safe((TYPE_LABEL[rec.type] || 'Test') + ' - ' + (rec.projectTitle || (project && project.name) || 'project')) + '.pdf';
+  const blob = doc.output('blob');
+  window.__lastPdf = await blob.arrayBuffer();
+  const a = document.createElement('a');
+  const u = URL.createObjectURL(blob);
+  a.href = u; a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+  toast('PDF saved');
+}
+
+function fmtOut(k, n) {
+  if (n === null || n === undefined || Number.isNaN(n)) return '—';
+  if (k === 'overall' || k === 'pump') return (n * 100).toFixed(1) + '%';
+  if (k === 'water' || k === 'input') return n.toFixed(3);
+  return n.toFixed(2);
+}
+function refreshCalcs(rec, sets) {
+  const spec = specFrom((sets || []).find(s => s.id === rec.pumpSetId));
+  (rec.points || []).forEach((pt, i) => {
+    const r = C.calcPoint(pt, spec);
+    ['dp', 'v1', 'v2', 'vh', 'head', 'water', 'input', 'overall', 'pump'].forEach(k => {
+      const el = document.querySelector('[data-calc="' + k + '-' + i + '"]');
+      if (el) el.textContent = fmtOut(k, r[k]);
+    });
+  });
+}
+
+async function renderTest(id, my) {
+  const rec = await get('records', id);
+  if (!rec || rec.deleted) { location.replace('#/'); return; }
+  const project = await get('projects', rec.projectId);
+  const sets = live(await by('pumpSets', 'projectId', rec.projectId));
+  if (my !== routeToken) return;
+  rec.signatures = rec.signatures || { contractor: {}, witness: {}, lap: {} };
+  cur = { record: rec };
+  let body = '';
+  if (rec.type === 'perf') body = perfBody(rec, sets);
+  else if (rec.type === 'align') body = alignBody(rec, sets);
+  else if (rec.type === 'vib') body = vibBody(rec, sets);
+  else body = earthBody(rec);
+  app.innerHTML = head(TYPE_LABEL[rec.type] || 'Test', true) + '<main>' +
+    '<p class="note" style="margin-bottom:10px">' + esc(project ? project.name : '') + (project && project.client ? ' · ' + esc(project.client) : '') + '</p>' +
+    body + sigHtml(rec) +
+    '<div class="f full" style="margin-bottom:12px"><label for="rem">Remarks</label><textarea class="in" id="rem" data-k="remarks" data-testid="remarks">' + esc(rec.remarks) + '</textarea></div>' +
+    '<button class="btn primary" id="pdf" data-testid="pdf">PDF</button>' +
+    '<button class="btn danger" id="delRec">Delete this test</button></main>';
+  $('#bk').onclick = () => go('#/p/' + rec.projectId);
+  bindKeys(rec, 'records');
+  wireTest(rec, sets);
+  mountPads(rec);
+  if (rec.type === 'perf') refreshCalcs(rec, sets);
+  $('#pdf').onclick = () => savePdf(rec).catch(e => toast(e.message));
+  $('#delRec').onclick = async () => {
+    if (!confirm('Delete this test?')) return;
+    rec.deleted = true;
+    pending = null;
+    await put('records', rec);
+    scheduleSync(0);
+    go('#/p/' + rec.projectId);
+  };
+}
+
+function perfBody(rec, sets) {
+  const set = sets.find(s => s.id === rec.pumpSetId);
+  const cards = (rec.points || []).map((pt, i) => '<div class="card"><h2>Test ' + (i + 1) + '</h2><div class="grid">' +
+    inputPI(i, 'flowMin', 'Flow min (m3/h)', pt.flowMin) + inputPI(i, 'flowMax', 'Flow max (m3/h)', pt.flowMax) +
+    inputPI(i, 'flowAvg', 'Flow average (m3/h)', pt.flowAvg) + inputPI(i, 'p1', 'Suction P1 (m)', pt.p1) +
+    inputPI(i, 'p2', 'Discharge P2 (m)', pt.p2) + inputPI(i, 'dh', 'H2 − H1 (m)', pt.dh) +
+    inputPI(i, 'volts', 'Voltmeter (V)', pt.volts) + inputPI(i, 'amps', 'Ammeter (A)', pt.amps) +
+    '</div><div class="outs">' +
+    out(i, 'dp', 'P2 − P1 (m)') + out(i, 'v1', 'V1 (m/s)') + out(i, 'v2', 'V2 (m/s)') + out(i, 'vh', 'Velocity head (m)') +
+    out(i, 'head', 'Total head (m)') + out(i, 'water', 'Water power (kW)') + out(i, 'input', 'Input power (kW)') +
+    out(i, 'overall', 'Overall eff.') + out(i, 'pump', 'Pump eff.') +
+    '</div></div>').join('');
+  return commonHead(rec) +
+    '<div class="card"><h2>Pump set</h2><select class="in" id="pumpPick" data-testid="pump-pick">' + setOptions(sets, rec.pumpSetId) + '</select>' +
+    '<p class="note" id="spec" style="margin-top:8px">' + esc(specBlurb(set)) + '</p></div>' +
+    '<p class="note">Grey cells on the paper form are the measured values. Results use g = 9.81 for velocity head and water power. Only average flow is used. Min and max are recorded and not calculated.</p>' +
+    cards;
+}
+function inputPI(i, key, label, value) {
+  const id = 'pt' + i + '-' + key;
+  return '<div class="f"><label for="' + id + '">' + label + '</label><input class="in" id="' + id + '" data-pi="' + i + '" data-pk="' + key + '" value="' + esc(value) + '" inputmode="decimal" autocomplete="off"' +
+    (i === 0 && key === 'flowAvg' ? ' data-testid="flow-avg"' : '') + '></div>';
+}
+function out(i, key, label) {
+  return '<div>' + label + '<b data-calc="' + key + '-' + i + '"' + (i === 0 && key === 'water' ? ' data-testid="water-power"' : '') + '>—</b></div>';
+}
+function alignBody(rec, sets) {
+  const axis = (name, title) => '<div class="card"><h2>' + title + '</h2>' +
+    '<p class="note" style="margin-bottom:8px">Tolerance permissible 0.25 mm. A reading past that is marked.</p>' +
+    'ABCD'.split('').map(pt => {
+      const cell = (rec[name] && rec[name][pt]) || { top: '', side: '' };
+      return '<div class="grid" style="margin-bottom:8px"><div class="f"><label>Point ' + pt + ' — Top (mm)</label>' +
+        '<input class="in' + (C.overAlign(cell.top) ? ' bad' : '') + '" data-axis="' + name + '" data-pt="' + pt + '" data-side="top" value="' + esc(cell.top) + '" inputmode="decimal"></div>' +
+        '<div class="f"><label>Point ' + pt + ' — Side (mm)</label>' +
+        '<input class="in' + (C.overAlign(cell.side) ? ' bad' : '') + '" data-axis="' + name + '" data-pt="' + pt + '" data-side="side" value="' + esc(cell.side) + '" inputmode="decimal"></div></div>';
+    }).join('') + '</div>';
+  return commonHead(rec) +
+    '<div class="card"><h2>Pump set</h2><select class="in" id="pumpPick">' + setOptions(sets, rec.pumpSetId) + '</select></div>' +
+    axis('parallel', 'Parallel alignment') + axis('angular', 'Angular alignment') +
+    '<div class="card"><h2>Procedure</h2><p class="note">Parallel: dial gauge arrangement as in the sketch, rotate the coupling 360° and record A, B, C and D. Angular: insert the pin and bush, bring the pump and motor together, and record the same four points. Each point has a Top reading and a Side reading.</p></div>';
+}
+function vibBody(rec, sets) {
+  rec.pumps = rec.pumps || [];
+  const blocks = rec.pumps.map((pump, pi) => {
+    const parts = C.VIB_PARTS.map((part, i) => {
+      const cell = (pump.parts && pump.parts[i]) || { x: '', y: '', z: '', temp: '' };
+      return '<div class="card" style="background:var(--raise)"><h2>' + (i + 1) + '. ' + part.label + '</h2><div class="grid">' +
+        vibIn(pi, i, 'x', 'X (mm/s)', cell.x) + vibIn(pi, i, 'y', 'Y (mm/s)', cell.y) + vibIn(pi, i, 'z', 'Z (mm/s)', cell.z) +
+        (part.temp ? '<div class="f"><label>Bearing temp (°C) below 70</label><input class="in' + (C.overTemp(cell.temp) ? ' bad' : '') + '" data-pump="' + pi + '" data-part="' + i + '" data-axis="temp" value="' + esc(cell.temp) + '" inputmode="decimal"></div>' : '<div class="f"><label>Bearing temp</label><div class="in" style="display:flex;align-items:center">—</div></div>') +
+        '</div></div>';
+    }).join('');
+    return '<div class="grp">Pump ' + (pi + 1) + '</div><div class="card"><h2>Pump set</h2><select class="in" data-pump-set="' + pi + '">' + setOptions(sets, pump.pumpSetId) + '</select>' +
+      '<div class="f" style="margin-top:12px"><label>Noise (dB, 1 m from the pump set)</label><input class="in" data-noise="' + pi + '" value="' + esc(pump.noise) + '" inputmode="decimal"></div></div>' + parts;
+  }).join('');
+  return commonHead(rec) +
+    '<div class="card"><h2>Pumps on this form</h2><div class="seg"><button type="button" data-count="2" aria-pressed="' + (rec.pumps.length !== 3) + '">2 pumps</button>' +
+    '<button type="button" data-count="3" aria-pressed="' + (rec.pumps.length === 3) + '">3 pumps</button></div>' +
+    '<p class="note" style="margin-top:8px">Base plate and motor body have no bearing temperature. Noise is once per pump. Only the 70 °C bearing limit is marked.</p></div>' + blocks;
+}
+function vibIn(pi, i, axis, label, value) {
+  return '<div class="f"><label>' + label + '</label><input class="in" data-pump="' + pi + '" data-part="' + i + '" data-axis="' + axis + '" value="' + esc(value) + '" autocomplete="off"></div>';
+}
+const STANDARD_EARTH = [
+  ['Main switch board (MSB)', 'Point 1'],
+  ['Pump house', 'Point 2'], ['Pump house', 'Point 3'],
+  ['Suction tank', 'Point 4'], ['Suction tank', 'Point 5'], ['Suction tank', 'Point 6'], ['Suction tank', 'Point 7'],
+  ['Elevated tank', 'Point 8'], ['Elevated tank', 'Point 9'], ['Elevated tank', 'Point 10'], ['Elevated tank', 'Point 11']
+];
+function earthBody(rec) {
+  const rows = (rec.rows || []).map((row, i) => '<div class="card"><h2>Point ' + (i + 1) + '</h2><div class="grid">' +
+    '<div class="f full"><label>Location</label><input class="in" data-ri="' + i + '" data-rf="location" value="' + esc(row.location) + '" autocomplete="off"></div>' +
+    '<div class="f"><label>Position</label><input class="in" data-ri="' + i + '" data-rf="position" value="' + esc(row.position) + '" autocomplete="off"></div>' +
+    '<div class="f"><label>Reading (ohm)</label><input class="in" data-ri="' + i + '" data-rf="ohm" value="' + esc(row.ohm) + '" autocomplete="off"></div>' +
+    '</div><button class="btn ghost" data-del-row="' + i + '" type="button" style="margin-top:8px">Remove</button></div>').join('');
+  return commonHead(rec) + rows +
+    '<div class="rowbtns"><button class="btn" id="addRow" type="button">+ Row</button><button class="btn ghost" id="stdRows" type="button">Standard tank list</button></div>' +
+    '<p class="note" style="margin:8px 0 12px">Readings can be a number or N/A. There is no ohm limit on this form.</p>';
+}
+
+function wireTest(rec, sets) {
+  const pick = $('#pumpPick');
+  if (pick) pick.onchange = () => {
+    rec.pumpSetId = pick.value;
+    queueSave('records', rec);
+    const spec = $('#spec');
+    if (spec) spec.textContent = specBlurb(sets.find(s => s.id === rec.pumpSetId));
+    if (rec.type === 'perf') refreshCalcs(rec, sets);
+  };
+  app.querySelectorAll('[data-pi]').forEach(el => el.oninput = () => {
+    rec.points[+el.dataset.pi][el.dataset.pk] = el.value;
+    queueSave('records', rec);
+    refreshCalcs(rec, sets);
+  });
+  app.querySelectorAll('[data-axis][data-pt]').forEach(el => el.oninput = () => {
+    rec[el.dataset.axis][el.dataset.pt][el.dataset.side] = el.value;
+    el.classList.toggle('bad', C.overAlign(el.value));
+    queueSave('records', rec);
+  });
+  app.querySelectorAll('[data-pump-set]').forEach(el => el.onchange = () => {
+    rec.pumps[+el.dataset.pumpSet].pumpSetId = el.value;
+    queueSave('records', rec);
+  });
+  app.querySelectorAll('[data-noise]').forEach(el => el.oninput = () => {
+    rec.pumps[+el.dataset.noise].noise = el.value;
+    queueSave('records', rec);
+  });
+  app.querySelectorAll('[data-part]').forEach(el => el.oninput = () => {
+    const part = rec.pumps[+el.dataset.pump].parts[+el.dataset.part];
+    part[el.dataset.axis] = el.value;
+    if (el.dataset.axis === 'temp') el.classList.toggle('bad', C.overTemp(el.value));
+    queueSave('records', rec);
+  });
+  app.querySelectorAll('[data-count]').forEach(b => b.onclick = async () => {
+    const n = +b.dataset.count;
+    if (rec.pumps.length === n) return;
+    while (rec.pumps.length < n) rec.pumps.push(C.emptyVibPump(sets[rec.pumps.length] ? sets[rec.pumps.length].id : (sets[0] ? sets[0].id : '')));
+    rec.pumps = rec.pumps.slice(0, n);
+    rec.pumpCount = n;
+    queueSave('records', rec);
+    await flush();
+    route(true);
+  });
+  app.querySelectorAll('[data-ri]').forEach(el => el.oninput = () => {
+    rec.rows[+el.dataset.ri][el.dataset.rf] = el.value;
+    queueSave('records', rec);
+  });
+  app.querySelectorAll('[data-del-row]').forEach(b => b.onclick = async () => {
+    rec.rows.splice(+b.dataset.delRow, 1);
+    queueSave('records', rec);
+    await flush();
+    route(true);
+  });
+  const add = $('#addRow');
+  if (add) add.onclick = async () => {
+    rec.rows.push({ location: '', position: '', ohm: '' });
+    queueSave('records', rec);
+    await flush();
+    route(true);
+  };
+  const std = $('#stdRows');
+  if (std) std.onclick = async () => {
+    if (rec.rows.some(r => r.location || r.ohm) && !confirm('Replace the list with the standard tank points?')) return;
+    rec.rows = STANDARD_EARTH.map(([location, position]) => ({ location: location, position: position, ohm: '' }));
+    queueSave('records', rec);
+    await flush();
+    route(true);
+  };
+}
+
+/* ---------- Boot ---------- */
+async function boot() {
+  if (E2E && params.has('fresh')) {
+    await new Promise(res => {
+      const r = indexedDB.deleteDatabase('iht-pump-test');
+      r.onsuccess = r.onerror = r.onblocked = () => res();
+    });
+  }
+  await openDB();
+  if (E2E) {
+    cloud = createMemoryCloud(SEED_PROJECTS);
+    if (params.has('startOffline')) cloud.online = false;
+    await replaceProjects(SEED_PROJECTS);
+    me = { uid: 'test-tech', email: 'tech@example.com', name: 'Test Technician', roles: ['engineer'], isAdmin: false };
+    started = true;
+    startSync();
+    window.__iht = {
+      setOnline(v) { cloud.setOnline(v); },
+      flush: () => flush(),
+      snapshot: async () => ({
+        projects: await all('projects'),
+        pumpSets: await all('pumpSets'),
+        records: await all('records'),
+        online: online,
+        syncErr: syncErr,
+        pendingN: pendingN,
+        cloud: cloud.dump()
+      })
+    };
+    route();
+    return;
+  }
+  cloud = createFirebaseCloud();
+  await cloud.init();
+  cloud.onAuth(onUser);
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(e => console.warn(e)));
+  }
+}
+boot().catch(e => {
+  app.innerHTML = '<main><div class="empty">This browser cannot store data here (' + esc(e.message) + '). Turn off private browsing and try again.</div></main>';
+});
+</script>
+</body>
+</html>

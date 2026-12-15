@@ -1,0 +1,576 @@
+/* PDFs for the four LAP forms. Layout follows the Excel masters and the
+   filled performance, vibration and earthing exports: landscape record plus
+   a head-calculation page for performance; portrait for the other three.
+   Spelling on the paper forms is corrected (Signature, Alignment, arrangement,
+   pump set, Drive end). */
+(function () {
+  'use strict';
+  const COMPANY = 'Ipoh Hydrotech Engineering Sdn Bhd';
+  const ADDR = 'No. 18, Hala Rapat Baru 20, Kawasan Perindustrian Ringan Kinta Jaya, 31350 Ipoh, Perak Darul Ridzuan';
+  const TEL = 'Tel: 05-3127188, 3134468    Fax: 05-3126875    Website: www.hydro-tech.com.my';
+
+  function calc() { return globalThis.IHTCalc; }
+
+  function pdf() {
+    const lib = globalThis.jspdf;
+    if (!lib || !lib.jsPDF) throw new Error('jsPDF is not loaded');
+    return lib.jsPDF;
+  }
+
+  function nfix(n, d) {
+    if (n === null || n === undefined || Number.isNaN(n)) return '';
+    return Number(n).toFixed(d);
+  }
+  function pct(n) {
+    if (n === null || n === undefined || Number.isNaN(n)) return '';
+    return (n * 100).toFixed(1) + '%';
+  }
+  function effText(v) {
+    const f = calc().asFraction(v);
+    if (f === null) return '';
+    const p = f * 100;
+    return (Math.abs(p - Math.round(p)) < 0.05 ? String(Math.round(p)) : p.toFixed(1)) + '%';
+  }
+  function txt(v) { return v === null || v === undefined ? '' : String(v); }
+  function dmy(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(txt(iso));
+    return m ? m[3] + '/' + m[2] + '/' + m[1] : txt(iso);
+  }
+
+  function newDoc(orient) {
+    return new (pdf())({ orientation: orient, unit: 'mm', format: 'a4', compress: true });
+  }
+
+function footer(doc) {
+  const w = doc.internal.pageSize.getWidth();
+  const h = doc.internal.pageSize.getHeight();
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(40);
+  doc.text(ADDR, w / 2, h - 8, { align: 'center' });
+  doc.text(TEL, w / 2, h - 4.6, { align: 'center' });
+}
+
+function ensure(doc, y, need) {
+  const h = doc.internal.pageSize.getHeight();
+  if (y + need <= h - 14) return y;
+  footer(doc);
+  doc.addPage();
+  return 16;
+}
+
+  function wordmark(doc, x, y) {
+    doc.setFillColor(176, 30, 36);
+    doc.rect(x, y, 52, 9, 'F');
+    doc.setTextColor(255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.text('Ipoh Hydrotech', x + 2, y + 4);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6);
+    doc.text('Engineering Sdn Bhd', x + 2, y + 7.4);
+    doc.setTextColor(20);
+  }
+
+  function box(doc, x, y, w, h, text, opt) {
+    opt = opt || {};
+    doc.setDrawColor(60);
+    doc.setLineWidth(0.15);
+    if (opt.fill) {
+      doc.setFillColor(opt.fill[0], opt.fill[1], opt.fill[2]);
+      doc.rect(x, y, w, h, 'FD');
+    } else doc.rect(x, y, w, h);
+    if (Array.isArray(opt.color)) doc.setTextColor(opt.color[0], opt.color[1], opt.color[2]);
+    else doc.setTextColor(opt.color == null ? 20 : opt.color);
+    doc.setFont('helvetica', opt.bold ? 'bold' : 'normal');
+    doc.setFontSize(opt.size || 6.5);
+    const lines = doc.splitTextToSize(txt(text), Math.max(1, w - 1.2));
+    const lh = (opt.size || 6.5) * 0.38;
+    const block = lines.length * lh;
+    const ty = y + Math.max(2.4, (h - block) / 2 + lh);
+    doc.text(lines, x + 0.6, ty);
+  }
+
+  function labelValue(doc, x, y, label, value, labelW, totalW) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(20);
+    doc.text(label, x, y);
+    doc.setFont('helvetica', 'normal');
+    doc.text(':  ' + txt(value), x + labelW, y);
+    if (totalW) { /* keeps the call sites explicit about the column width */ }
+  }
+
+  function sigBlock(doc, x, y, w, title, sig) {
+    sig = sig || {};
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(20);
+    doc.text(title, x, y);
+    const rows = [
+      ['Name', sig.name],
+      ['Company', sig.company],
+      ['Signature', ''],
+      ['Date', dmy(sig.date)]
+    ];
+    let yy = y + 2;
+    rows.forEach(function (r, i) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.text(r[0], x, yy + 5);
+      doc.text(':', x + 22, yy + 5);
+      if (i === 2 && sig.image) {
+        try { doc.addImage(sig.image, 'PNG', x + 26, yy + 0.6, 36, 10); }
+        catch (e) { doc.text(txt(r[1]), x + 26, yy + 5); }
+      } else if (i !== 2) {
+        const lines = doc.splitTextToSize(txt(r[1]), w - 28);
+        doc.text(lines[0] || '', x + 26, yy + 5);
+      }
+      doc.setDrawColor(160);
+      doc.line(x + 26, yy + 6.2, x + w - 2, yy + 6.2);
+      yy += i === 2 ? 12 : 6.2;
+    });
+    return yy;
+  }
+
+  function pumpSketch(doc, x, y) {
+    doc.setDrawColor(40);
+    doc.setLineWidth(0.3);
+    doc.line(x, y + 8, x + 16, y + 8);
+    doc.circle(x + 24, y + 8, 8);
+    doc.line(x + 32, y + 8, x + 48, y + 8);
+    doc.setFontSize(6);
+    doc.setFont('helvetica', 'normal');
+    doc.text('Suction', x, y + 4);
+    doc.text('Pump', x + 20, y + 3);
+    doc.text('Discharge', x + 34, y + 4);
+    doc.setFontSize(5.5);
+    doc.text('P1, V1, H1', x, y + 18);
+    doc.text('P2, V2, H2', x + 32, y + 18);
+  }
+
+  function specOf(set) {
+    set = set || {};
+    const p = set.pump || {};
+    const m = set.motor || {};
+    const inv = set.inverter || {};
+    return {
+      suctionDia: set.suctionDia,
+      dischargeDia: set.dischargeDia,
+      motorPf: m.pf,
+      motorEff: m.eff,
+      inverterEff: inv.eff,
+      pumpNo: set.pumpNo,
+      make: p.make,
+      model: p.model,
+      capacity: p.capacity,
+      head: p.head,
+      motorMake: m.make,
+      motorModel: m.model,
+      kW: m.kW,
+      maxAmp: m.maxAmp,
+      hz: inv.hz
+    };
+  }
+
+  function findSet(ctx, id) {
+    return (ctx.pumpSets || []).find(function (s) { return s.id === id; }) || null;
+  }
+
+  function perfDoc(rec, ctx) {
+    const doc = newDoc('l');
+    const set = specOf(findSet(ctx, rec.pumpSetId));
+    const C = calc();
+    const points = (rec.points || []).slice(0, 5);
+    while (points.length < 5) points.push({ n: points.length + 1, dh: '0' });
+    const rows = points.map(function (pt) { return { pt: pt, r: C.calcPoint(pt, set) }; });
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.text('CHECKLIST FOR TESTING AND COMMISSIONING', 10, 10);
+    doc.setFontSize(9);
+    doc.text('PUMP PERFORMANCE TEST RECORD', 168, 10);
+
+    doc.setFontSize(8);
+    doc.setFont('helvetica', 'bold');
+    doc.text('PROJECT', 10, 18);
+    doc.text('LOCATION', 10, 23);
+    doc.text('PUMP NO.', 10, 28);
+    doc.setFont('helvetica', 'normal');
+    doc.text(':  ' + txt(rec.projectTitle), 32, 18);
+    doc.text(':  ' + txt(rec.location), 32, 23);
+    doc.text(':  ' + txt(set.pumpNo), 32, 28);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Date', 240, 18);
+    doc.setFont('helvetica', 'normal');
+    doc.text(':  ' + dmy(rec.date), 252, 18);
+
+    const meta = [
+      ['Pump make', set.make, 'Model', set.model, 'Capacity', txt(set.capacity) && txt(set.capacity) + ' m3/h', 'Head', txt(set.head) && txt(set.head) + ' m', 'Inverter Hz', txt(set.hz), 'Inverter eff.', effText(set.inverterEff)],
+      ['Motor make', set.motorMake, 'Model', set.motorModel, 'Power', txt(set.kW) && txt(set.kW) + ' kW', 'Max amp', txt(set.maxAmp) && txt(set.maxAmp) + ' A', 'Motor P.F.', txt(set.motorPf), 'Motor eff.', effText(set.motorEff)]
+    ];
+    let y = 33;
+    meta.forEach(function (line) {
+      let x = 10;
+      for (let i = 0; i < line.length; i += 2) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7);
+        doc.text(line[i], x, y);
+        doc.setFont('helvetica', 'normal');
+        doc.text(': ' + txt(line[i + 1]), x + 20, y);
+        x += i === 0 || i === 2 ? 48 : 42;
+      }
+      y += 5;
+    });
+
+    const heads = ['No.', 'Min', 'Max', 'Avg', 'P1 (m)', 'P2 (m)', 'P2-P1', 'H2-H1', 'V1 m/s', 'V2 m/s', 'Vel. head', 'Total head', 'Volt', 'Amp', 'Water kW', 'Input kW', 'Overall', 'Pump eff'];
+    const widths = [8, 12, 12, 13, 13, 13, 13, 13, 14, 14, 16, 16, 12, 12, 16, 16, 15, 15];
+    const measured = { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 7: 1, 12: 1, 13: 1 };
+    const grey = [232, 232, 232];
+    const headFill = [220, 226, 234];
+    let x = 8;
+    y += 1;
+    heads.forEach(function (h, i) {
+      box(doc, x, y, widths[i], 8, h, { fill: headFill, bold: true, size: 5.5 });
+      x += widths[i];
+    });
+    y += 8;
+    rows.forEach(function (row) {
+      const r = row.r;
+      const pt = row.pt;
+      const vals = [
+        txt(pt.n), txt(pt.flowMin), txt(pt.flowMax), txt(pt.flowAvg),
+        txt(pt.p1), txt(pt.p2), nfix(r.dp, 2), txt(pt.dh),
+        nfix(r.v1, 2), nfix(r.v2, 2), nfix(r.vh, 2), nfix(r.head, 2),
+        txt(pt.volts), txt(pt.amps), nfix(r.water, 3), nfix(r.input, 3),
+        pct(r.overall), pct(r.pump)
+      ];
+      x = 8;
+      vals.forEach(function (v, i) {
+        box(doc, x, y, widths[i], 6.4, v, { fill: measured[i] ? grey : null, size: 6.5 });
+        x += widths[i];
+      });
+      y += 6.4;
+    });
+
+    doc.setFillColor(232, 232, 232);
+    doc.rect(8, y + 2, 4, 3, 'F');
+    doc.setFontSize(7);
+    doc.setTextColor(20);
+    doc.text('Value measured at site. Pressures are metres of head. Calculated columns update from the sheet formulas, with g = 9.81.', 14, y + 4.4);
+
+    y += 9;
+    const sig = rec.signatures || {};
+    sigBlock(doc, 8, y, 88, 'Carried out by (Contractor):', sig.contractor);
+    let right = sigBlock(doc, 100, y, 88, 'Witnessed by (QP):', sig.witness);
+    sigBlock(doc, 100, right + 2, 88, 'Acknowledged by (LAP):', sig.lap);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.text('Formula:', 196, y + 2);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    const formulas = [
+      'Water power (kW) = head (m) x flow (m3/h) x 9.81 / 3600',
+      'Input power (kW) = V x A x 1.732 x power factor x inverter eff / 1000',
+      'Overall efficiency = water power / input power',
+      'Pump efficiency = overall efficiency / motor efficiency',
+      'Velocity head (m) = (V2^2 - V1^2) / (2 x 9.81)'
+    ];
+    formulas.forEach(function (line, i) { doc.text(line, 196, y + 7 + i * 4); });
+    pumpSketch(doc, 196, y + 30);
+    doc.setFontSize(6);
+    const eq = doc.splitTextToSize('H = (P2 - P1) + (H2 - H1) + (V2^2 - V1^2) / (2g), with pressures already in metres and g = 9.81.', 88);
+    doc.text(eq, 196, y + 52);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.text('Remarks:', 8, 178);
+    doc.setFont('helvetica', 'normal');
+    const remarks = doc.splitTextToSize(txt(rec.remarks) || '—', 170);
+    doc.text(remarks.slice(0, 3), 28, 178);
+    footer(doc);
+
+    doc.addPage();
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.text('Head Calculation', 10, 14);
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    doc.text('Pump no. ' + txt(set.pumpNo) + '    ' + txt(rec.projectTitle), 70, 14);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Suction dia.', 10, 24);
+    doc.text('Discharge dia.', 10, 30);
+    doc.setFont('helvetica', 'normal');
+    doc.text(':  ' + txt(set.suctionDia) + ' mm', 42, 24);
+    doc.text(':  ' + txt(set.dischargeDia) + ' mm', 42, 30);
+
+    const h2 = ['No.', 'Flow Q (m3/h)', 'P1 (m)', 'P2 (m)', 'P2-P1 (m)', 'P2-P1 (m)', 'A1 (m2)', 'V1 (m/s)', 'A2 (m2)', 'V2 (m/s)', 'Velocity head (m)'];
+    const w2 = [12, 28, 22, 22, 24, 24, 24, 24, 24, 24, 32];
+    y = 36;
+    x = 10;
+    h2.forEach(function (h, i) {
+      box(doc, x, y, w2[i], 10, h, { fill: headFill, bold: true, size: 6.5 });
+      x += w2[i];
+    });
+    y += 10;
+    rows.forEach(function (row) {
+      const r = row.r;
+      const vals = [
+        txt(row.pt.n), nfix(C.num(row.pt.flowAvg), 1), nfix(C.num(row.pt.p1), 1), nfix(C.num(row.pt.p2), 1),
+        nfix(r.dp, 2), nfix(r.dp, 2), nfix(r.a1, 4), nfix(r.v1, 2), nfix(r.a2, 4), nfix(r.v2, 2), nfix(r.vh, 2)
+      ];
+      x = 10;
+      vals.forEach(function (v, i) {
+        box(doc, x, y, w2[i], 7, v, { size: 7.5 });
+        x += w2[i];
+      });
+      y += 7;
+    });
+    doc.setFontSize(7.5);
+    doc.setTextColor(40);
+    doc.text('The two P2-P1 columns are both discharge minus suction, as on the original head-calculation sheet. Velocity head uses g = 9.81.', 10, y + 8);
+    pumpSketch(doc, 10, y + 16);
+    footer(doc);
+    return doc;
+  }
+
+  function alignDoc(rec, ctx) {
+    const doc = newDoc('p');
+    const set = specOf(findSet(ctx, rec.pumpSetId));
+    const C = calc();
+    wordmark(doc, 12, 8);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.setTextColor(20);
+    doc.text('PUMP ALIGNMENT CHECK', 70, 14);
+    let y = 24;
+    [
+      ['PROJECT', rec.projectTitle],
+      ['CONSULTANT', rec.consultant],
+      ['DATE', dmy(rec.date)],
+      ['PUMP NO.', set.pumpNo],
+      ['PUMP MODEL', set.model],
+      ['RATED POWER P2', txt(set.kW) && txt(set.kW) + ' kW']
+    ].forEach(function (pair) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.text(pair[0], 12, y);
+      doc.setFont('helvetica', 'normal');
+      doc.text(':  ' + txt(pair[1]), 48, y);
+      y += 5.5;
+    });
+
+    function table(title, data, x) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.text(title, x, y);
+      const yy = y + 2;
+      box(doc, x, yy, 22, 7, 'Point', { fill: [220, 226, 234], bold: true });
+      box(doc, x + 22, yy, 28, 7, 'Top (mm)', { fill: [220, 226, 234], bold: true });
+      box(doc, x + 50, yy, 28, 7, 'Side (mm)', { fill: [220, 226, 234], bold: true });
+      'ABCD'.split('').forEach(function (pt, i) {
+        const cell = (data && data[pt]) || {};
+        const topOver = C.overAlign(cell.top);
+        const sideOver = C.overAlign(cell.side);
+        const rowY = yy + 7 + i * 7;
+        box(doc, x, rowY, 22, 7, pt, { bold: true });
+        box(doc, x + 22, rowY, 28, 7, txt(cell.top), { color: topOver ? [176, 30, 36] : 20 });
+        box(doc, x + 50, rowY, 28, 7, txt(cell.side), { color: sideOver ? [176, 30, 36] : 20 });
+      });
+    }
+    y += 3;
+    const top = y;
+    table('PARALLEL ALIGNMENT (mm)', rec.parallel, 12);
+    y = top;
+    table('ANGULAR ALIGNMENT (mm)', rec.angular, 112);
+    y = top + 48;
+    doc.setFontSize(8);
+    doc.setTextColor(20);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Tolerance permissible 0.25 mm (parallel and angular). A reading past 0.25 mm is shown in red.', 12, y);
+
+    y += 8;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.text('PROCEDURE', 12, y);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    const steps = [
+      'Parallel: dial gauge arrangement as shown in the sketch. Rotate the pump coupling 360 degrees and record four points, A B C D.',
+      'Angular: dial gauge arrangement as shown. Insert the pin and bush into the coupling, bring the pump and motor together, and record four points.',
+      'The two readings at each point are Top and Side, in millimetres.'
+    ];
+    let sy = y + 5;
+    steps.forEach(function (s) {
+      const lines = doc.splitTextToSize(s, 110);
+      doc.text(lines, 12, sy);
+      sy += lines.length * 4 + 1.5;
+    });
+    doc.setDrawColor(40);
+    doc.setLineWidth(0.3);
+    doc.circle(160, y + 18, 11);
+    doc.setFontSize(8);
+    doc.text('A', 158.2, y + 4);
+    doc.text('B', 174, y + 19);
+    doc.text('C', 158.2, y + 33);
+    doc.text('D', 142, y + 19);
+    doc.setFontSize(7);
+    doc.text('Coupling, viewed on end', 138, y + 38);
+
+    y = ensure(doc, Math.max(sy, y + 44) + 4, 96);
+    const sig = rec.signatures || {};
+    const a = sigBlock(doc, 12, y, 90, 'Carried out by (Contractor):', sig.contractor);
+    const b = sigBlock(doc, 112, y, 86, 'Witnessed by (QP):', sig.witness);
+    sigBlock(doc, 112, b + 8, 86, 'Acknowledged by (LAP):', sig.lap);
+    footer(doc);
+    return doc;
+  }
+
+  function vibDoc(rec, ctx) {
+    const doc = newDoc('p');
+    const C = calc();
+    wordmark(doc, 12, 8);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(20);
+    doc.text('VIBRATION, BEARING TEMPERATURE AND NOISE', 68, 14);
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'bold');
+    doc.text('PROJECT', 12, 24);
+    doc.text('CONSULTANT', 12, 29);
+    doc.text('DATE', 140, 24);
+    doc.setFont('helvetica', 'normal');
+    doc.text(':  ' + txt(rec.projectTitle), 40, 24);
+    doc.text(':  ' + txt(rec.consultant), 40, 29);
+    doc.text(':  ' + dmy(rec.date), 155, 24);
+
+    let y = 34;
+    const pumps = rec.pumps || [];
+    const cols = [10, 46, 16, 16, 16, 22, 28];
+    const heads = ['No.', 'Part', 'X', 'Y', 'Z', 'Bearing temp.', 'Noise (dB)'];
+    pumps.forEach(function (pump) {
+      const set = specOf(findSet(ctx, pump.pumpSetId));
+      if (y > 230) { footer(doc); doc.addPage(); y = 16; }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(20);
+      doc.text('PUMP NO. :  ' + txt(set.pumpNo) + (set.model ? '    ' + set.model : ''), 12, y);
+      y += 2;
+      let x = 12;
+      heads.forEach(function (h, i) {
+        box(doc, x, y, cols[i], 8, h, { fill: [220, 226, 234], bold: true, size: 6 });
+        x += cols[i];
+      });
+      y += 8;
+      C.VIB_PARTS.forEach(function (part, i) {
+        const cell = (pump.parts && pump.parts[i]) || {};
+        const hot = part.temp && C.overTemp(cell.temp);
+        const vals = [
+          String(i + 1),
+          part.label,
+          txt(cell.x),
+          txt(cell.y),
+          txt(cell.z),
+          part.temp ? txt(cell.temp) : '—',
+          i === 0 ? txt(pump.noise) : (i === 2 ? txt(pump.noise) : '—')
+        ];
+        x = 12;
+        vals.forEach(function (v, c) {
+          box(doc, x, y, cols[c], 6.2, v, { size: 7, color: c === 5 && hot ? [176, 30, 36] : 20 });
+          x += cols[c];
+        });
+        y += 6.2;
+      });
+      y += 4;
+    });
+    doc.setFontSize(7.5);
+    doc.setTextColor(40);
+    doc.text('Bearing temperature limit: below 70 deg C. Vibration and noise have no pass/fail limit on this form. Noise is one reading per pump, 1 m from the pump set.', 12, y + 2);
+    y = ensure(doc, y + 8, 96);
+    const sig = rec.signatures || {};
+    sigBlock(doc, 12, y, 90, 'Carried out by (Contractor):', sig.contractor);
+    const b = sigBlock(doc, 112, y, 86, 'Witnessed by (QP):', sig.witness);
+    sigBlock(doc, 112, b + 8, 86, 'Acknowledged by (LAP):', sig.lap);
+    footer(doc);
+    return doc;
+  }
+
+  function earthDoc(rec) {
+    const doc = newDoc('p');
+    wordmark(doc, 12, 8);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.setTextColor(20);
+    doc.text('EARTHING TEST REPORT', 70, 14);
+    doc.setFontSize(9);
+    doc.text('PROJECT', 12, 24);
+    doc.text('CONSULTANT', 12, 29);
+    doc.text('DATE', 140, 24);
+    doc.setFont('helvetica', 'normal');
+    doc.text(':  ' + txt(rec.projectTitle), 42, 24);
+    doc.text(':  ' + txt(rec.consultant), 42, 29);
+    doc.text(':  ' + dmy(rec.date), 155, 24);
+
+    const cols = [14, 70, 40, 50];
+    const heads = ['Item', 'Location', 'Position', 'Reading (ohm)'];
+    function headRow(y) {
+      let x = 14;
+      heads.forEach(function (h, i) {
+        box(doc, x, y, cols[i], 7, h, { fill: [220, 226, 234], bold: true, size: 8 });
+        x += cols[i];
+      });
+      return y + 7;
+    }
+    let y = headRow(34);
+    const rows = rec.rows && rec.rows.length ? rec.rows : [];
+    rows.forEach(function (row, i) {
+      if (y > 250) {
+        footer(doc);
+        doc.addPage();
+        wordmark(doc, 12, 8);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10);
+        doc.text('EARTHING TEST REPORT (continued)', 70, 14);
+        y = headRow(20);
+      }
+      const vals = [String(i + 1), txt(row.location), txt(row.position), txt(row.ohm)];
+      let x = 14;
+      vals.forEach(function (v, c) {
+        box(doc, x, y, cols[c], 6.4, v, { size: 8 });
+        x += cols[c];
+      });
+      y += 6.4;
+    });
+    y += 6;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.text('Remarks:', 14, y);
+    doc.setFont('helvetica', 'normal');
+    const lines = doc.splitTextToSize(txt(rec.remarks) || '—', 160);
+    doc.text(lines.slice(0, 4), 36, y);
+    y = ensure(doc, y + Math.max(8, lines.slice(0, 4).length * 4 + 4), 100);
+    const sig = rec.signatures || {};
+    const a = sigBlock(doc, 14, y, 90, 'Carried out by:', sig.contractor);
+    const b = sigBlock(doc, 112, y, 86, 'Verified by (M&E Consultant):', sig.witness);
+    sigBlock(doc, 112, b + 8, 86, 'Acknowledged by (Lembaga Air Perak):', sig.lap);
+    footer(doc);
+    return doc;
+  }
+
+  function build(rec, ctx) {
+    ctx = ctx || {};
+    if (rec.type === 'perf') return perfDoc(rec, ctx);
+    if (rec.type === 'align') return alignDoc(rec, ctx);
+    if (rec.type === 'vib') return vibDoc(rec, ctx);
+    if (rec.type === 'earth') return earthDoc(rec, ctx);
+    throw new Error('Unknown test type');
+  }
+
+  globalThis.IHTPDF = {
+    build: build,
+    COMPANY: COMPANY,
+    ADDR: ADDR,
+    TEL: TEL
+  };
+})();
