@@ -245,6 +245,126 @@
     return { flows: flows, squeezed: squeezed, lo: lo, hi: hi, duty: roundTo(dutyFlow, 2) };
   }
 
+  /* Project documents offered as a pump curve. The curve reader accepts a
+     PDF or an image; anything else stays off the import list. */
+  function isCurveReadable(d) {
+    if (!d || !d.storagePath) return false;
+    const t = String(d.type || '').toLowerCase();
+    const n = String(d.name || '').toLowerCase();
+    return t === 'application/pdf' || t.indexOf('image/') === 0 || /\.(pdf|png|jpe?g|webp|gif)$/.test(n);
+  }
+
+  function curveDocHaystack(doc) {
+    doc = doc || {};
+    const fields = [doc.name, doc.fileName, doc.filename, doc.title, doc.description];
+    const seen = {};
+    const parts = [];
+    for (let i = 0; i < fields.length; i++) {
+      if (fields[i] == null) continue;
+      const s = String(fields[i]).trim();
+      if (!s) continue;
+      const key = s.toLowerCase();
+      if (seen[key]) continue;
+      seen[key] = true;
+      parts.push(key);
+    }
+    if (!parts.length && doc.storagePath) {
+      const base = String(doc.storagePath).split('/').pop();
+      if (base) parts.push(base.toLowerCase());
+    }
+    return parts.join('\n');
+  }
+
+  function escapeRe(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function hasCurveSignal(text) {
+    if (text.indexOf('curve') !== -1) return true;
+    if (text.indexOf('characteristic') !== -1) return true;
+    return /(^|[^a-z0-9])q[^a-z0-9]{0,3}h(?![a-z])/.test(text);
+  }
+
+  function hasSheetSignal(text) {
+    if (text.indexOf('datasheet') !== -1) return true;
+    if (text.indexOf('technical') !== -1) return true;
+    return /data[^a-z0-9]{0,3}sheet/.test(text);
+  }
+
+  /* "CR 125-2-2" and "CR125-2-2" share the same chunks. A letter run and the
+     digits that follow it stay one token, so "CR125" also matches "CR 125". */
+  function modelChunks(model) {
+    if (model == null) return [];
+    const raw = String(model).trim().toLowerCase();
+    if (!raw) return [];
+    const collapsed = raw
+      .replace(/([a-z])[^a-z0-9]+(\d)/g, '$1$2')
+      .replace(/(\d)[^a-z0-9]+([a-z])/g, '$1$2');
+    return collapsed.split(/[^a-z0-9]+/).filter(Boolean);
+  }
+
+  function chunkBody(chunk) {
+    const m = /^([a-z]+)(\d+)$/.exec(chunk);
+    const tail = '(?![a-z0-9])';
+    if (m) return escapeRe(m[1]) + '[^a-z0-9]{0,3}' + escapeRe(m[2]) + tail;
+    return escapeRe(chunk) + tail;
+  }
+
+  function hasModelSignal(text, model) {
+    const chunks = modelChunks(model);
+    if (!chunks.length || !text) return false;
+    if (chunks.join('').length >= 3) {
+      let full = '(^|[^a-z0-9])';
+      for (let i = 0; i < chunks.length; i++) {
+        if (i) full += '[^a-z0-9]+';
+        full += chunkBody(chunks[i]);
+      }
+      if (new RegExp(full).test(text)) return true;
+    }
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      if (chunk.length < 3 || !/[a-z]/.test(chunk)) continue;
+      if (new RegExp('(^|[^a-z0-9])' + chunkBody(chunk)).test(text)) return true;
+    }
+    return false;
+  }
+
+  function scoreCurveDocument(doc, pumpModel) {
+    const text = curveDocHaystack(doc);
+    const modelHit = hasModelSignal(text, pumpModel);
+    let score = 0;
+    if (hasCurveSignal(text)) score += 100;
+    if (modelHit) score += 50;
+    if (hasSheetSignal(text)) score += 20;
+    if (isCurveReadable(doc)) score += 10;
+    return { score: score, modelHit: modelHit };
+  }
+
+  function byDocumentName(a, b) {
+    const name = String(a.name || '').localeCompare(String(b.name || ''));
+    if (name) return name;
+    return String(a.id || '').localeCompare(String(b.id || ''));
+  }
+
+  /* Readable project files, highest score first. Equal scores keep name order,
+     which is the order the import list used before ranking. The first row is
+     recommended only for a curve keyword (score at least 100) or a pump-model
+     match. With neither, the name order is left as it was. */
+  function rankCurveDocuments(docs, pumpModel) {
+    const readable = (Array.isArray(docs) ? docs : []).filter(isCurveReadable);
+    readable.sort(byDocumentName);
+    const scored = readable.map(function (doc, order) {
+      const s = scoreCurveDocument(doc, pumpModel);
+      return { doc: doc, score: s.score, modelHit: s.modelHit, order: order, recommend: false };
+    });
+    const meaningful = scored.some(function (row) { return row.score >= 100 || row.modelHit; });
+    if (meaningful) {
+      scored.sort(function (a, b) { return (b.score - a.score) || (a.order - b.order); });
+      if (scored.length) scored[0].recommend = true;
+    }
+    return scored;
+  }
+
   function videoProblem(size, durationSec) {
     if (typeof size === 'number' && size > VIDEO_MAX_BYTES) {
       return 'This video is over 100 MB (' + (size / 1048576).toFixed(0) + ' MB). Record a shorter clip.';
@@ -281,6 +401,9 @@
     curvePoints: curvePoints,
     interpolateAt: interpolateAt,
     recommendFlows: recommendFlows,
+    isCurveReadable: isCurveReadable,
+    scoreCurveDocument: scoreCurveDocument,
+    rankCurveDocuments: rankCurveDocuments,
     videoProblem: videoProblem
   };
 });
