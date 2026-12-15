@@ -10,6 +10,12 @@ Sign in with the same account as Project Management (`iht-project-schedule`). Pr
 
 Pump sets are entered once: pump make, model, capacity and head; motor make, model, kW, max amps, power factor and efficiency; inverter Hz and efficiency; suction and discharge diameter in mm. Performance, alignment and vibration reuse the pump set.
 
+**Scan nameplate** on the pump and on the motor sends 1 to 3 photos to the existing `readNameplate` Cloud Function (`asia-southeast1`). The reading sits next to the photo until **Apply**. Power factor is still typed. With no signal the photo stays on the pump set and **Read again** tries later.
+
+**Pump curve** is a project document or a PDF/photo uploaded on the pump set. **Read curve** calls `readPumpCurve` (same region, not deployed yet). Check the points, then apply. The performance form then offers five test flows around the rated duty, with the expected head from the curve.
+
+Every pump set and every test has a **Media** section: a photo, a short video, or a file from the gallery, with an optional caption. Files wait on the phone and upload under `pm/tests/{projectId}/{recordId}/{file}` when there is signal. Each test PDF adds a Photos page. Videos are listed there by caption and time, not embedded.
+
 - **Performance.** Five points. Pressures are metres. Live results follow the Excel formulas. Velocity head and water power both use g = 9.81. The spreadsheet uses 9.8 for velocity head only.
 - **Alignment.** Points A B C D, Top and Side, in mm. The sheet leaves the two readings unlabelled; this app labels them Top and Side. Tolerance 0.25 mm. A date is included; the spreadsheet has dates only in the signature blocks.
 - **Vibration, bearing temperature and noise.** Two or three pumps, six parts each, X Y Z in mm/s. Bearing temperature is marked at 70 °C and above. Base plate and motor body have no temperature. One noise reading per pump. No other pass/fail limits.
@@ -23,11 +29,11 @@ The phone's working copy is IndexedDB. Edits save there first and sync to Realti
 
 ## Signatures
 
-Signatures are small PNG data URLs on the test record, not Cloud Storage files. A finger drawing on the pad is a few kilobytes, so it syncs with the rest of the form and still works offline. Storage would be a second upload that can fail on its own. Energy Check uses Storage for site photos because those files are large. No storage rules are added.
+Signatures are small PNG data URLs on the test record. A finger drawing on the pad is a few kilobytes, so it syncs with the rest of the form and still works offline. Site photos, videos and pump-curve files are larger, so those go to Storage the way Energy Check photos do, through a queue on the phone.
 
 ## Rules
 
-`database.rules.pm-tests.md` has the `pm/tests` snippet and the exact place to paste it in `iht-project-management/database.rules.json`. Deploy database rules from that repo. Do not deploy them from here.
+`database.rules.pm-tests.md` has the `pm/tests` snippet and the exact place to paste it in `iht-project-management/database.rules.json`. The live validate rules already allow the new media and curve fields. `storage.rules.pm-tests.md` is the Storage block to paste before the deny-all. Deploy both from the Project Management repo. Do not deploy them from here.
 
 ## Tests
 

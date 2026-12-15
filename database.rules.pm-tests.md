@@ -53,6 +53,22 @@ Deploy from the Project Management repo:
 ./tooling/node_modules/.bin/firebase deploy --only database --project iht-project-schedule
 ```
 
+## Fields added under the same nodes
+
+These are extra children. The live `.validate` rules only require `projectId` and `pumpNo` on a pump set, and `projectId` plus `type` of `perf|align|vib|earth` on a record. They do not need to change, and a delete still skips `.validate`.
+
+On `pumpSets/$id` and `records/$id`, `media/$fileId` is:
+
+```
+path, type, caption, size, takenAt, uploadedBy
+```
+
+`path` is the Storage object, `pm/tests/{projectId}/{recordId}/{file}`. `type` is the content type (`image/jpeg`, a `video/*` type, or `application/pdf` for a curve). `kind` is also stored (`photo`, `video`, `nameplate-pump`, `nameplate-motor`, `curve`) so the phone can tell nameplate scans from site photos. The file bytes are not in the database.
+
+On `pumpSets/$id`, `curve` holds the checked reading: `source`, `storagePath`, `points` (`flow`, `head`, `eff`, `powerKw`), and the rated values (`ratedFlow`, `ratedHead`, `speedRpm`, `minFlow`, `maxFlow`, `notes`). `curveSource` is the file chosen for the next read.
+
+On a performance `records/$id`, `ratedFlow` and `flowPercents` are the recommendation settings. Each `points/$n` may also have `targetFlow`, `expectedHead`, `expectedEff` and `targetPercent`. Measured `flowAvg` is unchanged.
+
 ## Storage
 
-Signatures are PNG data URLs on the test record, not files in Cloud Storage. No storage rules change. Do not add a `pm/tests` block to `storage.rules` unless a later version starts uploading files.
+Photos, videos and curve files go to Cloud Storage. The block to add, and the exact place to paste it, is in `storage.rules.pm-tests.md`. Signatures stay PNG data URLs on the test record.

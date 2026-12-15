@@ -1,6 +1,6 @@
 /* Offline shell: serve the cached app immediately, and refresh the cache
    when a phone next has signal. */
-const CACHE = 'pump-test-v1';
+const CACHE = 'pump-test-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -11,6 +11,8 @@ const ASSETS = [
   './vendor/firebase-app-compat.js',
   './vendor/firebase-auth-compat.js',
   './vendor/firebase-database-compat.js',
+  './vendor/firebase-storage-compat.js',
+  './vendor/firebase-functions-compat.js',
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];

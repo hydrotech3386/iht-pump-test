@@ -119,6 +119,144 @@
     };
   }
 
+  /* Five test flows around the rated duty. 100% is always one of them.
+     Outside the curve they are clamped, and if that piles points on a
+     limit they are spread across the range with the duty point kept. */
+  const DEFAULT_FLOW_PERCENTS = [70, 85, 100, 115, 130];
+  const VIDEO_MAX_BYTES = 100 * 1024 * 1024;
+  const VIDEO_MAX_SECONDS = 122;
+
+  function roundTo(n, d) {
+    if (n === null || n === undefined || !Number.isFinite(n)) return null;
+    const p = Math.pow(10, d);
+    return Math.round((n + Number.EPSILON) * p) / p;
+  }
+
+  function curvePoints(points) {
+    return (points || []).map(function (p) {
+      return {
+        flow: num(p && p.flow),
+        head: num(p && p.head),
+        eff: num(p && p.eff),
+        powerKw: num(p && p.powerKw)
+      };
+    }).filter(function (p) {
+      return p.flow !== null && p.head !== null;
+    }).sort(function (a, b) { return a.flow - b.flow; });
+  }
+
+  function interpolateAt(points, flow) {
+    const q = num(flow);
+    if (q === null || !points.length) return { head: null, eff: null, powerKw: null };
+    const lerp = function (x, y, t) {
+      if (x === null || y === null) return null;
+      return x + (y - x) * t;
+    };
+    if (q <= points[0].flow) {
+      return { head: points[0].head, eff: points[0].eff, powerKw: points[0].powerKw };
+    }
+    const last = points[points.length - 1];
+    if (q >= last.flow) return { head: last.head, eff: last.eff, powerKw: last.powerKw };
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      if (q <= b.flow) {
+        const span = b.flow - a.flow;
+        const t = span ? (q - a.flow) / span : 0;
+        return {
+          head: lerp(a.head, b.head, t),
+          eff: lerp(a.eff, b.eff, t),
+          powerKw: lerp(a.powerKw, b.powerKw, t)
+        };
+      }
+    }
+    return { head: null, eff: null, powerKw: null };
+  }
+
+  function normalizePercents(percents) {
+    let list = (percents || []).map(num).filter(function (n) { return n !== null && n > 0; });
+    if (!list.length) list = DEFAULT_FLOW_PERCENTS.slice();
+    const hasDuty = list.some(function (p) { return Math.abs(p - 100) < 1e-6; });
+    if (!hasDuty) {
+      let idx = 0;
+      let best = Infinity;
+      list.forEach(function (p, i) {
+        const d = Math.abs(p - 100);
+        if (d < best) { best = d; idx = i; }
+      });
+      list = list.slice();
+      list[idx] = 100;
+    }
+    return list.slice().sort(function (a, b) { return a - b; });
+  }
+
+  function recommendFlows(opts) {
+    opts = opts || {};
+    const rated = num(opts.ratedFlow);
+    if (rated === null || rated <= 0) return { flows: [], squeezed: false, lo: null, hi: null, duty: null };
+    const pts = curvePoints(opts.points);
+    const percents = normalizePercents(opts.percents);
+    let lo = num(opts.minFlow);
+    let hi = num(opts.maxFlow);
+    if (lo === null) {
+      const pos = pts.find(function (p) { return p.flow > 0; });
+      lo = pos ? pos.flow : (pts.length ? pts[0].flow : null);
+    }
+    if (hi === null && pts.length) hi = pts[pts.length - 1].flow;
+    const hasRange = lo !== null && hi !== null && hi > lo + 1e-9;
+    let raw = percents.map(function (p) { return rated * p / 100; });
+    let squeezed = false;
+    if (hasRange) {
+      raw = raw.map(function (f) { return Math.min(hi, Math.max(lo, f)); });
+      const collapsed = raw.some(function (f, i) { return i > 0 && f <= raw[i - 1] + 1e-6; });
+      if (collapsed && percents.length > 1) {
+        squeezed = true;
+        const duty = Math.min(hi, Math.max(lo, rated));
+        const n = percents.length;
+        const even = [];
+        for (let i = 0; i < n; i++) even.push(lo + (hi - lo) * i / (n - 1));
+        let idx = 0;
+        let best = Infinity;
+        even.forEach(function (f, i) {
+          const d = Math.abs(f - duty);
+          if (d < best) { best = d; idx = i; }
+        });
+        even[idx] = duty;
+        even.sort(function (a, b) { return a - b; });
+        raw = even;
+      }
+    }
+    const dutyFlow = hasRange ? Math.min(hi, Math.max(lo, rated)) : rated;
+    if (!raw.some(function (f) { return Math.abs(f - dutyFlow) < 1e-4; })) {
+      raw.push(dutyFlow);
+      raw.sort(function (a, b) { return a - b; });
+    }
+    const flows = raw.map(function (f, i) {
+      const at = interpolateAt(pts, f);
+      const pct = (f / rated) * 100;
+      return {
+        flow: roundTo(f, 2),
+        head: at.head === null ? null : roundTo(at.head, 2),
+        eff: at.eff === null ? null : roundTo(at.eff, 1),
+        percent: squeezed || percents[i] == null ? roundTo(pct, 1) : percents[i],
+        nominal: !squeezed && percents[i] != null ? percents[i] : null
+      };
+    });
+    return { flows: flows, squeezed: squeezed, lo: lo, hi: hi, duty: roundTo(dutyFlow, 2) };
+  }
+
+  function videoProblem(size, durationSec) {
+    if (typeof size === 'number' && size > VIDEO_MAX_BYTES) {
+      return 'This video is over 100 MB (' + (size / 1048576).toFixed(0) + ' MB). Record a shorter clip.';
+    }
+    if (typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > VIDEO_MAX_SECONDS) {
+      const m = Math.floor(durationSec / 60);
+      const s = Math.round(durationSec % 60);
+      return 'This clip is ' + m + ' min ' + s + ' s, longer than about 2 minutes. Record a shorter clip.';
+    }
+    return '';
+  }
+
   return {
     G: G,
     SQRT3: SQRT3,
@@ -135,6 +273,14 @@
     overTemp: overTemp,
     emptyPoints: emptyPoints,
     emptyPart: emptyPart,
-    emptyVibPump: emptyVibPump
+    emptyVibPump: emptyVibPump,
+    DEFAULT_FLOW_PERCENTS: DEFAULT_FLOW_PERCENTS,
+    VIDEO_MAX_BYTES: VIDEO_MAX_BYTES,
+    VIDEO_MAX_SECONDS: VIDEO_MAX_SECONDS,
+    roundTo: roundTo,
+    curvePoints: curvePoints,
+    interpolateAt: interpolateAt,
+    recommendFlows: recommendFlows,
+    videoProblem: videoProblem
   };
 });

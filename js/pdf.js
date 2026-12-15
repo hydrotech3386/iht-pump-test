@@ -331,7 +331,10 @@ function ensure(doc, y, need) {
     doc.setTextColor(40);
     doc.text('The two P2-P1 columns are both discharge minus suction, as on the original head-calculation sheet. Velocity head uses g = 9.81.', 10, y + 8);
     pumpSketch(doc, 10, y + 16);
+    const rawSet = findSet(ctx, rec.pumpSetId) || {};
+    appendTargets(doc, rec, rawSet, y + 42);
     footer(doc);
+    curveChartPage(doc, rec, rawSet, rows);
     return doc;
   }
 
@@ -558,13 +561,218 @@ function ensure(doc, y, need) {
     return doc;
   }
 
+  function targetRows(rec, rawSet) {
+    const C = calc();
+    const pts = rec.points || [];
+    const used = pts.filter(function (p) { return p && p.targetFlow !== '' && p.targetFlow != null; });
+    if (used.length) {
+      return used.map(function (p) {
+        return { percent: p.targetPercent, flow: p.targetFlow, head: p.expectedHead, eff: p.expectedEff };
+      });
+    }
+    const curve = (rawSet && rawSet.curve) || {};
+    const pump = (rawSet && rawSet.pump) || {};
+    let rated = C.num(rec.ratedFlow);
+    if (rated === null) rated = C.num(curve.ratedFlow);
+    if (rated === null) rated = C.num(pump.capacity);
+    const recs = C.recommendFlows({
+      ratedFlow: rated,
+      percents: rec.flowPercents,
+      points: curve.points,
+      minFlow: curve.minFlow,
+      maxFlow: curve.maxFlow
+    });
+    return recs.flows || [];
+  }
+
+  function appendTargets(doc, rec, rawSet, y) {
+    const rows = targetRows(rec, rawSet).filter(function (r) { return r.flow !== '' && r.flow != null; });
+    if (!rows.length) return;
+    const heads = ['%', 'Target flow', 'Expected head', 'Expected eff.'];
+    const widths = [18, 40, 40, 40];
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(20);
+    doc.text('Recommended test points', 10, y);
+    y += 2;
+    let x = 10;
+    heads.forEach(function (h, i) {
+      box(doc, x, y, widths[i], 7, h, { fill: [220, 226, 234], bold: true, size: 7 });
+      x += widths[i];
+    });
+    y += 7;
+    rows.forEach(function (r) {
+      const vals = [
+        r.percent != null && r.percent !== '' ? txt(r.percent) : '',
+        txt(r.flow),
+        r.head != null && r.head !== '' ? txt(r.head) : '',
+        r.eff != null && r.eff !== '' ? txt(r.eff) : ''
+      ];
+      x = 10;
+      vals.forEach(function (v, i) {
+        box(doc, x, y, widths[i], 6.2, v, { size: 8 });
+        x += widths[i];
+      });
+      y += 6.2;
+    });
+  }
+
+  function curveChartPage(doc, rec, rawSet, calcRows) {
+    const C = calc();
+    const curve = rawSet && rawSet.curve;
+    const pts = C.curvePoints(curve && curve.points);
+    if (pts.length < 2) return;
+    const measured = (calcRows || []).map(function (row) {
+      const q = C.num(row.pt.flowAvg);
+      if (q === null || row.r.head === null) return null;
+      return { flow: q, head: row.r.head };
+    }).filter(Boolean);
+    doc.addPage();
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(14);
+    doc.setTextColor(20);
+    doc.text('Pump curve', 14, 16);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    const sub = [
+      curve.pumpModel || '',
+      curve.ratedFlow != null && curve.ratedFlow !== '' ? ('rated ' + curve.ratedFlow + ' m3/h') : '',
+      curve.ratedHead != null && curve.ratedHead !== '' ? ('at ' + curve.ratedHead + ' m') : '',
+      curve.notes || ''
+    ].filter(Boolean).join('  ·  ');
+    const subLines = doc.splitTextToSize(sub || 'Q-H from the saved curve', 260);
+    doc.text(subLines.slice(0, 2), 14, 22);
+
+    const plot = { x: 22, y: 36, w: doc.internal.pageSize.getWidth() - 44, h: 120 };
+    const qs = pts.map(function (p) { return p.flow; }).concat(measured.map(function (m) { return m.flow; }));
+    const hs = pts.map(function (p) { return p.head; }).concat(measured.map(function (m) { return m.head; }));
+    let minQ = Math.min.apply(null, qs);
+    let maxQ = Math.max.apply(null, qs);
+    let minH = Math.min.apply(null, hs.concat([0]));
+    let maxH = Math.max.apply(null, hs);
+    if (maxQ - minQ < 1e-6) maxQ = minQ + 1;
+    if (maxH - minH < 1e-6) maxH = minH + 1;
+    const padQ = (maxQ - minQ) * 0.06;
+    const padH = (maxH - minH) * 0.08;
+    minQ -= padQ;
+    maxQ += padQ;
+    minH = Math.max(0, minH - padH);
+    maxH += padH;
+    const X = function (q) { return plot.x + (q - minQ) / (maxQ - minQ) * plot.w; };
+    const Y = function (h) { return plot.y + plot.h - (h - minH) / (maxH - minH) * plot.h; };
+
+    doc.setDrawColor(190);
+    doc.setLineWidth(0.2);
+    doc.rect(plot.x, plot.y, plot.w, plot.h);
+    doc.setDrawColor(20, 90, 160);
+    doc.setLineWidth(0.7);
+    for (let i = 1; i < pts.length; i++) {
+      doc.line(X(pts[i - 1].flow), Y(pts[i - 1].head), X(pts[i].flow), Y(pts[i].head));
+    }
+    doc.setFillColor(176, 30, 36);
+    measured.forEach(function (m) { doc.circle(X(m.flow), Y(m.head), 1.4, 'F'); });
+    doc.setFontSize(8);
+    doc.setTextColor(20);
+    doc.text('Flow (m3/h)', plot.x + plot.w / 2, plot.y + plot.h + 8, { align: 'center' });
+    doc.text('Head (m)', plot.x, plot.y - 2);
+    doc.setTextColor(20, 90, 160);
+    doc.text('Curve', plot.x, plot.y + plot.h + 16);
+    doc.setTextColor(176, 30, 36);
+    doc.text(measured.length ? 'Measured points' : 'Measured points appear once flow and head are filled in', plot.x + 24, plot.y + plot.h + 16);
+    footer(doc);
+  }
+
+  function whenTaken(t) {
+    const d = new Date(t);
+    if (!t || isNaN(d.getTime())) return '';
+    try {
+      return new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Kuala_Lumpur',
+        day: '2-digit', month: 'short', year: 'numeric',
+        hour: '2-digit', minute: '2-digit'
+      }).format(d);
+    } catch (e) {
+      return d.toISOString();
+    }
+  }
+
+  function appendMedia(doc, items) {
+    const photos = [];
+    const videos = [];
+    (items || []).forEach(function (m) {
+      if (!m || m.kind === 'curve') return;
+      if (String(m.type || '').indexOf('video/') === 0) videos.push(m);
+      else if (m.dataUrl && String(m.type || '').indexOf('image/') === 0) photos.push(m);
+    });
+    if (!photos.length && !videos.length) return;
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    const cols = pageW > 250 ? 3 : 2;
+    const margin = 12;
+    const gap = 4;
+    const colW = (pageW - margin * 2 - gap * (cols - 1)) / cols;
+    const imgH = cols === 3 ? 46 : 62;
+    const cellH = imgH + 14;
+    let opened = false;
+    function newPage(continued) {
+      if (opened) footer(doc);
+      doc.addPage();
+      opened = true;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(14);
+      doc.setTextColor(20);
+      doc.text(continued ? 'Photos (continued)' : 'Photos', margin, 16);
+      return 22;
+    }
+    let y = newPage(false);
+    let col = 0;
+    photos.forEach(function (ph) {
+      if (col === 0 && y + cellH > pageH - 16) y = newPage(true);
+      const x = margin + col * (colW + gap);
+      try { doc.addImage(ph.dataUrl, 'JPEG', x, y, colW, imgH); }
+      catch (e) { /* a bad image still leaves its caption */ }
+      doc.setDrawColor(180);
+      doc.setLineWidth(0.15);
+      doc.rect(x, y, colW, imgH);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(20);
+      const cap = doc.splitTextToSize(txt(ph.caption) || 'Photo', colW - 1);
+      doc.text(cap.slice(0, 2), x, y + imgH + 4);
+      col += 1;
+      if (col === cols) { col = 0; y += cellH; }
+    });
+    if (col !== 0) y += cellH;
+    if (videos.length) {
+      if (y > pageH - 28) y = newPage(true);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(20);
+      doc.text('Videos (not printed)', margin, y);
+      y += 5;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      videos.forEach(function (v) {
+        const line = (txt(v.caption) || 'Video') + (whenTaken(v.takenAt) ? ' — ' + whenTaken(v.takenAt) : '');
+        const lines = doc.splitTextToSize(line, pageW - margin * 2);
+        if (y + lines.length * 4 > pageH - 14) y = newPage(true);
+        doc.text(lines, margin, y);
+        y += lines.length * 4 + 1.5;
+      });
+    }
+    footer(doc);
+  }
+
   function build(rec, ctx) {
     ctx = ctx || {};
-    if (rec.type === 'perf') return perfDoc(rec, ctx);
-    if (rec.type === 'align') return alignDoc(rec, ctx);
-    if (rec.type === 'vib') return vibDoc(rec, ctx);
-    if (rec.type === 'earth') return earthDoc(rec, ctx);
-    throw new Error('Unknown test type');
+    let doc;
+    if (rec.type === 'perf') doc = perfDoc(rec, ctx);
+    else if (rec.type === 'align') doc = alignDoc(rec, ctx);
+    else if (rec.type === 'vib') doc = vibDoc(rec, ctx);
+    else if (rec.type === 'earth') doc = earthDoc(rec, ctx);
+    else throw new Error('Unknown test type');
+    appendMedia(doc, ctx.media || []);
+    return doc;
   }
 
   globalThis.IHTPDF = {
