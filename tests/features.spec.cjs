@@ -39,6 +39,19 @@ async function shot(page, name) {
   await page.screenshot({ path: path.join(ART, name), fullPage: false });
 }
 
+async function scrollCard(page, testid) {
+  await page.getByTestId(testid).evaluate(el => {
+    const header = document.querySelector('header');
+    const y = el.getBoundingClientRect().top + window.scrollY - ((header && header.offsetHeight) || 0) - 8;
+    window.scrollTo(0, Math.max(0, y));
+  });
+}
+
+async function shotPhone(page, name) {
+  await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });
+  await page.screenshot({ path: path.join(ART, name), fullPage: false, scale: 'css' });
+}
+
 test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => {
   test.setTimeout(180000);
   mediaFiles();
@@ -154,12 +167,60 @@ test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => 
   }, CURVE_READING);
   await page.getByTestId('curve-import').click();
   await page.getByTestId('doc-pick').click();
+  await expect(page.getByTestId('recommended-flows')).toBeVisible();
+  await expect(page.getByTestId('show-curve-points')).toBeVisible();
+  expect(await page.getByTestId('show-curve-points').evaluate(el => el.open)).toBe(false);
+  await expect(page.getByTestId('curve-chart')).toBeHidden();
+  await expect(page.locator('#recommended .flow-row')).toHaveCount(5);
+  await expect(page.getByTestId('rated-shown')).toHaveText('Rated flow 45 m3/h');
+  await expect(page.getByTestId('reco-0')).toHaveText('1 31.5 m3/h 33.5 m');
+  await expect(page.getByTestId('reco-1')).toHaveText('2 38.3 m3/h 32.1 m');
+  await expect(page.getByTestId('reco-2')).toHaveText('3 45.0 m3/h 30.6 m');
+  await expect(page.getByTestId('reco-3')).toHaveText('4 51.8 m3/h 26.4 m');
+  await expect(page.getByTestId('reco-4')).toHaveText('5 58.5 m3/h 22.2 m');
+  await expect(page.getByTestId('use-flows')).toBeVisible();
+  const savedCurve = await page.evaluate(async () => {
+    const s = await window.__iht.snapshot();
+    return s.pumpSets.find(x => !x.deleted).curve;
+  });
+  expect(savedCurve.ratedFlow).toBe(45);
+  expect(savedCurve.ratedHead).toBe(30.6);
+  expect(savedCurve.points).toHaveLength(4);
+  expect(savedCurve.notes).toBe('Synthetic curve for the test.');
+  expect(savedCurve.storagePath).toBe('pm/projects/demo-mawar/synthetic-pump-curve.pdf');
+  await scrollCard(page, 'recommended-flows');
+  await shotPhone(page, 'phone_pump_set_recommended_flows.png');
+
+  await page.getByTestId('show-curve-points').locator('summary').click();
   await expect(page.getByTestId('curve-chart')).toBeVisible();
   await expect(page.getByTestId('curve-notes')).toHaveText('Synthetic curve for the test.');
-  await page.getByTestId('curve-chart').scrollIntoViewIfNeeded();
-  await shot(page, 'phone_curve_review.png');
-  await page.getByTestId('curve-apply').click();
-  await expect(page.getByTestId('curve-saved')).toContainText('45');
+  await expect(page.getByTestId('pct-0')).toBeVisible();
+  await page.getByTestId('pct-0').fill('60');
+  await expect(page.getByTestId('reco-0')).toHaveText('1 27.0 m3/h 34.5 m');
+  await page.getByTestId('pct-0').fill('70');
+  await expect(page.getByTestId('reco-0')).toHaveText('1 31.5 m3/h 33.5 m');
+  await page.getByTestId('cpoint-1-head').fill('20');
+  await expect(page.getByTestId('reco-0')).toHaveText('1 31.5 m3/h 24.9 m');
+  await page.getByTestId('cpoint-1-head').fill('36');
+  await expect(page.getByTestId('reco-0')).toHaveText('1 31.5 m3/h 33.5 m');
+  await page.getByTestId('show-curve-points').locator('summary').click();
+  await expect(page.getByTestId('curve-chart')).toBeHidden();
+
+  await page.getByTestId('change-rated').click();
+  await expect(page.getByTestId('rated-flow')).toBeVisible();
+  await page.getByTestId('rated-flow').fill('50');
+  await expect(page.getByTestId('rated-shown')).toHaveText('Rated flow 50 m3/h');
+  await expect(page.getByTestId('reco-0')).toHaveText('1 35.0 m3/h 32.8 m');
+  await expect(page.getByTestId('reco-2')).toHaveText('3 50.0 m3/h 27.5 m');
+  await page.getByTestId('rated-flow').fill('45');
+  await expect(page.getByTestId('reco-0')).toHaveText('1 31.5 m3/h 33.5 m');
+
+  await page.getByTestId('use-flows').click();
+  await expect.poll(async () => page.evaluate(async () => {
+    const s = await window.__iht.snapshot();
+    const rec = s.records.find(r => r.type === 'perf' && !r.deleted);
+    return rec && rec.points[0].targetFlow + '|' + rec.points[0].expectedHead + '|' + rec.points[4].targetFlow;
+  })).toBe('31.5|33.52|58.5');
 
   const imported = await page.evaluate(() => window.__iht.calls().filter(c => c.name === 'readPumpCurve').pop());
   expect(imported.data.storagePath).toBe('pm/projects/demo-mawar/synthetic-pump-curve.pdf');
@@ -170,31 +231,33 @@ test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => 
   await page.locator('#bk').click();
   await page.getByTestId('new-perf').click();
   await expect(page.getByTestId('rated-flow')).toHaveValue('45');
-  await expect(page.getByTestId('reco-0')).toContainText('31.5');
-  await expect(page.getByTestId('reco-0')).toContainText('33.52');
-  await expect(page.getByTestId('reco-1')).toContainText('38.25');
-  await expect(page.getByTestId('reco-1')).toContainText('32.06');
-  await expect(page.getByTestId('reco-2')).toContainText('45');
-  await expect(page.getByTestId('reco-2')).toContainText('30.6');
-  await expect(page.getByTestId('reco-3')).toContainText('51.75');
-  await expect(page.getByTestId('reco-3')).toContainText('26.39');
-  await expect(page.getByTestId('reco-4')).toContainText('58.5');
-  await expect(page.getByTestId('reco-4')).toContainText('22.18');
+  await expect(page.getByTestId('rated-shown')).toHaveText('Rated flow 45 m3/h');
+  await expect(page.locator('#reco .flow-row')).toHaveCount(5);
+  await expect(page.getByTestId('reco-0')).toHaveText('1 31.5 m3/h 33.5 m');
+  await expect(page.getByTestId('reco-1')).toHaveText('2 38.3 m3/h 32.1 m');
+  await expect(page.getByTestId('reco-2')).toHaveText('3 45.0 m3/h 30.6 m');
+  await expect(page.getByTestId('reco-3')).toHaveText('4 51.8 m3/h 26.4 m');
+  await expect(page.getByTestId('reco-4')).toHaveText('5 58.5 m3/h 22.2 m');
+  expect(await page.getByTestId('reco-adjust').evaluate(el => el.open)).toBe(false);
+  await expect(page.getByTestId('pct-0')).toBeHidden();
+  await expect(page.getByTestId('reco-eff')).toBeHidden();
+  await expect(page.locator('#saved')).toHaveText('Synced', { timeout: 15000 });
+  await scrollCard(page, 'reco');
+  await shotPhone(page, 'phone_performance_recommended_flows.png');
+  await page.getByTestId('reco-adjust').locator('summary').click();
+  await expect(page.getByTestId('pct-0')).toBeVisible();
+  await expect(page.getByTestId('reco-eff')).toContainText('66.9');
+  await expect(page.getByTestId('reco-0')).not.toContainText('eff');
   await page.getByTestId('pct-0').fill('60');
-  await expect(page.getByTestId('reco-0')).toContainText('27');
+  await expect(page.getByTestId('reco-0')).toHaveText('1 27.0 m3/h 34.5 m');
   await page.getByTestId('pct-0').fill('70');
-  await expect(page.getByTestId('reco-0')).toContainText('31.5');
-  await page.getByTestId('reco-0').scrollIntoViewIfNeeded();
-  await shot(page, 'phone_flow_recommendation.png');
+  await expect(page.getByTestId('reco-0')).toHaveText('1 31.5 m3/h 33.5 m');
   await page.getByTestId('use-points').click();
   await expect(page.getByTestId('target-0')).toContainText('31.5');
   await expect(page.getByTestId('target-0')).toContainText('33.52');
   await expect(page.getByTestId('target-4')).toContainText('58.5');
 
-  const perfId = await page.evaluate(async () => {
-    const s = await window.__iht.snapshot();
-    return s.records.find(r => r.type === 'perf' && !r.deleted).id;
-  });
+  const perfId = await page.evaluate(() => location.hash.split('/')[2]);
 
   await page.evaluate(() => window.__iht.setOnline(false));
   await page.getByTestId('media-caption').fill('Site gauge');
@@ -317,6 +380,9 @@ if not found:
     window.__iht.stub('readPumpCurve', () => JSON.parse(JSON.stringify(reading)));
   }, CURVE_READING);
   await page.getByTestId('curve-read').click();
+  await expect(page.getByTestId('recommended-flows')).toBeVisible();
+  await expect(page.getByTestId('curve-chart')).toBeHidden();
+  await page.getByTestId('show-curve-points').locator('summary').click();
   await expect(page.getByTestId('curve-chart')).toBeVisible();
   const direct = await page.evaluate(() => window.__iht.calls().filter(c => c.name === 'readPumpCurve').pop());
   expect(Array.isArray(direct.data.images)).toBe(true);

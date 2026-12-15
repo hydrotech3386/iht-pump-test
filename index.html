@@ -105,6 +105,18 @@ label.btn input,.pick input{position:absolute;inset:0;opacity:0;width:100%;heigh
 .reco-row{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
 .reco-row span{flex:none;white-space:nowrap}
 .reco-row b{font-weight:700;text-align:right}
+.flow-row{display:grid;grid-template-columns:1.6rem 1fr auto;gap:10px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line);font-size:16px}
+.flow-row .n{color:var(--muted);font-weight:700}
+.flow-row .q,.flow-row .h{font-weight:700}
+.flow-row .h{text-align:right}
+.rated-line{margin:0 0 4px}
+.textlink{display:inline;width:auto;min-height:0;margin:0;padding:0;border:0;background:none;color:var(--muted);font-size:13px;font-weight:700;text-decoration:underline}
+details.fold{margin-top:8px;border-top:1px solid var(--line)}
+details.fold>summary{min-height:44px;display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:700;font-size:14px;color:var(--muted);list-style:none}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::before{content:"+";width:1em;color:var(--ink);font-size:18px;line-height:1}
+details.fold[open]>summary::before{content:"–"}
+details.fold[open]>summary{margin-bottom:8px}
 </style>
 </head>
 <body>
@@ -485,6 +497,13 @@ function sheet(html) {
   document.body.append(o);
   return o;
 }
+function scrollToCard(sel) {
+  const card = document.querySelector(sel);
+  if (!card) return;
+  const header = document.querySelector('header');
+  const y = card.getBoundingClientRect().top + window.scrollY - ((header && header.offsetHeight) || 0) - 8;
+  window.scrollTo(0, Math.max(0, y));
+}
 
 /* ---------- Sign in (same Project Management account) ---------- */
 const AUTH_ERR = {
@@ -767,7 +786,7 @@ async function renderSet(projectId, setId, my) {
     field('sd', 'Suction diameter (mm)', s.suctionDia, 'suctionDia', { mode: 'decimal' }) +
     field('dd', 'Discharge diameter (mm)', s.dischargeDia, 'dischargeDia', { mode: 'decimal' }) +
     '</div></div>' +
-    curveCard(s) + mediaCard(s, fileMap) +
+    curveCard(s) + recommendedCard(s) + mediaCard(s, fileMap) +
     '<button class="btn danger" id="delSet">Delete this pump set</button></main>';
   $('#bk').onclick = () => go('#/p/' + projectId);
   bindKeys(s, 'pumpSets');
@@ -776,6 +795,7 @@ async function renderSet(projectId, setId, my) {
   });
   wireScan(s);
   wireCurve(s);
+  wireRecommended(s);
   wireMedia('pumpSets', s);
   $('#delSet').onclick = async () => {
     if (!confirm('Delete this pump set? Tests that use it keep their readings, but the nameplate will be blank.')) return;
@@ -1083,19 +1103,20 @@ function wireTest(rec, sets) {
     queueSave('records', rec);
     drawReco(rec, sets);
   });
+  const changeRated = $('#changeRated');
+  if (changeRated) changeRated.onclick = () => {
+    const box = $('#ratedEdit');
+    if (!box) return;
+    box.hidden = false;
+    if (ratedEl) ratedEl.focus();
+  };
   const use = $('#usePoints');
   if (use) use.onclick = async () => {
     const set = sets.find(s => s.id === rec.pumpSetId);
     if (ratedEl) rec.ratedFlow = ratedEl.value.trim();
     rec.flowPercents = [...app.querySelectorAll('[data-pct]')].map(x => x.value.trim());
-    const result = recommendationFor(rec, set);
-    result.flows.forEach((f, i) => {
-      if (!rec.points[i]) return;
-      rec.points[i].targetFlow = f.flow;
-      rec.points[i].expectedHead = f.head == null ? '' : f.head;
-      rec.points[i].expectedEff = f.eff == null ? '' : f.eff;
-      rec.points[i].targetPercent = f.nominal != null ? f.nominal : f.percent;
-    });
+    if (!rec.points || rec.points.length < 5) rec.points = C.emptyPoints();
+    applyFlowResult(rec, recommendationFor(rec, set));
     queueSave('records', rec);
     await flush();
     route(true);
@@ -1680,22 +1701,22 @@ function isCurveDoc(d) {
 }
 function curveCard(s) {
   const src = activeCurveSource(s);
-  const saved = s.curve;
   return '<div class="card" id="curveCard"><h2>Pump curve</h2>' +
-    '<p class="note">Import a PDF or photo from this project in Project Management, or upload one. Check the points, then apply. The curve reader needs signal.</p>' +
+    '<p class="note">Import a PDF or photo from this project in Project Management, or upload one. Read curve saves five test flows. The reader needs signal.</p>' +
     '<button class="btn" type="button" id="importCurve" data-testid="curve-import">Import from project</button>' +
     '<label class="btn ghost">Upload curve<input type="file" accept="application/pdf,image/*" id="curveFile" data-testid="curve-upload"></label>' +
     (src ? '<p class="note" data-testid="curve-file">Attached: ' + esc(src.name || src.storagePath) + '</p>' : '') +
-    (saved && saved.points && saved.points.length ? '<p class="note" data-testid="curve-saved">Saved curve: ' + saved.points.length + ' points, rated ' + esc(saved.ratedFlow) + ' m3/h at ' + esc(saved.ratedHead) + ' m.</p>' : '') +
     '<button class="btn primary" type="button" id="readCurve" data-testid="curve-read">Read curve</button></div>';
 }
-function pointEditor(points) {
+function pointEditor(points, start) {
   const rows = (points && points.length ? points : [{ flow: '', head: '', eff: '', powerKw: '' }]);
-  return rows.map((p, i) => '<div class="grid" data-cpoint="' + i + '" style="margin-bottom:8px">' +
-    '<div class="f"><label>Flow</label><input class="in" data-cf="flow" value="' + esc(p.flow ?? '') + '" inputmode="decimal"></div>' +
-    '<div class="f"><label>Head</label><input class="in" data-cf="head" value="' + esc(p.head ?? '') + '" inputmode="decimal"></div>' +
-    '<div class="f"><label>Eff %</label><input class="in" data-cf="eff" value="' + esc(p.eff ?? '') + '" inputmode="decimal"></div>' +
-    '<div class="f"><label>kW</label><input class="in" data-cf="powerKw" value="' + esc(p.powerKw ?? '') + '" inputmode="decimal"></div></div>').join('');
+  const base = start || 0;
+  return rows.map((p, i) => {
+    const n = base + i;
+    const cell = (field, label) => '<div class="f"><label>' + label + '</label><input class="in" data-cf="' + field + '" data-testid="cpoint-' + n + '-' + field + '" value="' + esc(p[field] ?? '') + '" inputmode="decimal"></div>';
+    return '<div class="grid" data-cpoint="' + n + '" style="margin-bottom:8px">' +
+      cell('flow', 'Flow') + cell('head', 'Head') + cell('eff', 'Eff %') + cell('powerKw', 'kW') + '</div>';
+  }).join('');
 }
 function readPointInputs(root) {
   return [...root.querySelectorAll('[data-cpoint]')].map(row => {
@@ -1706,55 +1727,30 @@ function readPointInputs(root) {
     return { flow: flow, head: head, eff: C.num(g('eff')), powerKw: C.num(g('powerKw')) };
   }).filter(Boolean).sort((a, b) => a.flow - b.flow);
 }
-function showCurveReview(o, set, src, data) {
+function curveFromReading(src, data) {
   data = data || {};
-  const points = Array.isArray(data.curve) ? data.curve : [];
-  const field = (id, label, value) => '<div class="f"><label for="' + id + '">' + label + '</label><input class="in" id="' + id + '" value="' + esc(blank(value) ? '' : value) + '" autocomplete="off"></div>';
-  const draw = () => { const box = $('#curveSvg', o); if (box) box.innerHTML = curveSvg(readPointInputs(o).length ? readPointInputs(o) : points); };
-  o.firstChild.innerHTML = '<h3>Check the curve</h3><div id="curveSvg">' + curveSvg(points) + '</div>' +
-    '<p class="note">Correct any point that does not match the sheet, then apply. Nothing is saved until then.</p>' +
-    (data.notes ? '<p class="note" data-testid="curve-notes" style="margin-bottom:8px">' + esc(data.notes) + '</p>' : '') +
-    '<div class="grid">' +
-    field('cModel', 'Model on the curve', data.pumpModel) + field('cFlow', 'Rated flow (m3/h)', data.ratedFlow) +
-    field('cHead', 'Rated head (m)', data.ratedHead) + field('cRpm', 'Speed (rpm)', data.speedRpm) +
-    field('cMin', 'Min flow', data.minFlow) + field('cMax', 'Max flow', data.maxFlow) +
-    '</div><label class="note" for="cNotes">Notes</label><textarea class="in" id="cNotes">' + esc(data.notes || '') + '</textarea>' +
-    '<div id="curvePts" style="margin-top:10px">' + pointEditor(points) + '</div>' +
-    '<button class="btn ghost" type="button" id="addPt">Add point</button>' +
-    '<button class="btn primary" type="button" id="curveApply" data-testid="curve-apply">Apply</button>' +
-    '<button class="btn ghost" type="button" id="curveX">Cancel</button>';
-  const refresh = () => { const box = $('#curveSvg', o); if (box) box.innerHTML = curveSvg(readPointInputs(o)); };
-  o.addEventListener('input', e => { if (e.target && e.target.dataset && e.target.dataset.cf) refresh(); });
-  $('#addPt', o).onclick = () => {
-    const box = $('#curvePts', o);
-    const i = box.querySelectorAll('[data-cpoint]').length;
-    box.insertAdjacentHTML('beforeend', pointEditor([{}]).replace('data-cpoint="0"', 'data-cpoint="' + i + '"'));
+  src = src || {};
+  const points = (Array.isArray(data.curve) ? data.curve : []).map(p => ({
+    flow: C.num(p && p.flow),
+    head: C.num(p && p.head),
+    eff: C.num(p && p.eff),
+    powerKw: C.num(p && p.powerKw)
+  })).filter(p => p.flow !== null && p.head !== null).sort((a, b) => a.flow - b.flow);
+  return {
+    source: src.source || 'upload',
+    storagePath: src.storagePath,
+    name: src.name || '',
+    fileType: src.type || '',
+    pumpModel: blank(data.pumpModel) ? '' : String(data.pumpModel).trim(),
+    ratedFlow: C.num(data.ratedFlow),
+    ratedHead: C.num(data.ratedHead),
+    speedRpm: C.num(data.speedRpm),
+    minFlow: C.num(data.minFlow),
+    maxFlow: C.num(data.maxFlow),
+    notes: data.notes ? String(data.notes) : '',
+    points: points,
+    readAt: Date.now()
   };
-  $('#curveX', o).onclick = () => o.remove();
-  $('#curveApply', o).onclick = async () => {
-    const numOrNull = id => C.num($('#' + id, o).value);
-    set.curve = {
-      source: src.source || 'upload',
-      storagePath: src.storagePath,
-      name: src.name || '',
-      fileType: src.type || '',
-      pumpModel: $('#cModel', o).value.trim(),
-      ratedFlow: numOrNull('cFlow'),
-      ratedHead: numOrNull('cHead'),
-      speedRpm: numOrNull('cRpm'),
-      minFlow: numOrNull('cMin'),
-      maxFlow: numOrNull('cMax'),
-      notes: $('#cNotes', o).value.trim(),
-      points: readPointInputs(o),
-      readAt: Date.now()
-    };
-    set.updatedAt = Date.now();
-    await put('pumpSets', set);
-    scheduleSync();
-    o.remove();
-    await route(true);
-  };
-  draw();
 }
 async function readCurve(set) {
   set = set || cur.set;
@@ -1792,7 +1788,13 @@ async function readCurve(set) {
     }
     const data = await cloud.call('readPumpCurve', payload);
     if (!o.isConnected) return;
-    showCurveReview(o, set, src, data || {});
+    set.curve = curveFromReading(src, data || {});
+    set.updatedAt = Date.now();
+    await put('pumpSets', set);
+    scheduleSync();
+    o.remove();
+    await route(true);
+    scrollToCard('[data-testid="recommended-flows"]');
   } catch (e) {
     console.warn(e);
     fail(aiMessage(e, 'curve'));
@@ -1879,37 +1881,232 @@ function recommendationFor(rec, set) {
     maxFlow: curve.maxFlow
   });
 }
-function recoRowsHtml(result) {
-  if (!result.flows.length) return '<p class="note">Enter a rated flow, or read the pump curve on the pump set, to get five test points.</p>';
+const flowPctBySet = {};
+function ratedForSet(set) {
+  const curve = set && set.curve;
+  if (curve && C.num(curve.ratedFlow) !== null) return C.num(curve.ratedFlow);
+  return C.num(set && set.pump && set.pump.capacity);
+}
+function percentsForSet(set) {
+  const saved = set && flowPctBySet[set.id];
+  if (saved && saved.length) return saved;
+  return C.DEFAULT_FLOW_PERCENTS.slice();
+}
+function recommendationForSet(set) {
+  const curve = (set && set.curve) || {};
+  return C.recommendFlows({
+    ratedFlow: ratedForSet(set),
+    percents: percentsForSet(set),
+    points: curve.points,
+    minFlow: curve.minFlow,
+    maxFlow: curve.maxFlow
+  });
+}
+function fmt1(n) {
+  const v = C.roundTo(typeof n === 'number' ? n : C.num(n), 1);
+  if (v === null) return '';
+  return v.toFixed(1);
+}
+function flowRowsHtml(result) {
+  if (!result.flows.length) return '<p class="note">Enter a rated flow to get five test points.</p>';
   return result.flows.map((f, i) => {
-    const pct = f.nominal != null ? f.nominal : f.percent;
-    const bits = [f.flow + ' m3/h'];
-    if (f.head != null) bits.push('head about ' + f.head + ' m');
-    if (f.eff != null) bits.push('eff ' + f.eff + '%');
-    return '<div class="reco-row" data-testid="reco-' + i + '"><span>' + esc(pct + '%') + '</span><b>' + esc(bits.join(' · ')) + '</b></div>';
+    const head = f.head == null ? '—' : (fmt1(f.head) + ' m');
+    return '<div class="flow-row" data-testid="reco-' + i + '"><span class="n">' + (i + 1) + '</span> <span class="q">' + esc(fmt1(f.flow)) + ' m3/h</span> <span class="h">' + head + '</span></div>';
   }).join('');
+}
+function effLinesHtml(result) {
+  if (!result.flows.length) return '<p class="note">No efficiency until a rated flow is set.</p>';
+  return result.flows.map((f, i) => '<div class="reco-row"><span>' + (i + 1) + '</span><b>' + (f.eff == null ? '—' : ('eff ' + esc(f.eff) + '%')) + '</b></div>').join('');
+}
+function ratedLineHtml(rated) {
+  const missing = rated == null;
+  return '<p class="note rated-line"><span data-testid="rated-shown">' +
+    (missing ? 'Rated flow not set' : ('Rated flow ' + esc(rated) + ' m3/h')) +
+    '</span> <button type="button" class="textlink" id="changeRated" data-testid="change-rated">Change</button></p>' +
+    '<div id="ratedEdit"' + (missing ? '' : ' hidden') + '><label class="note" for="ratedFlow">Rated flow (m3/h)</label>' +
+    '<input class="in" id="ratedFlow" data-testid="rated-flow" inputmode="decimal" value="' + esc(rated == null ? '' : rated) + '" autocomplete="off"></div>';
+}
+function curveEditorHtml(curve, perc) {
+  curve = curve || {};
+  const field = (id, label, value) => '<div class="f"><label for="' + id + '">' + label + '</label><input class="in" id="' + id + '" value="' + esc(blank(value) ? '' : value) + '" inputmode="decimal" autocomplete="off"></div>';
+  return '<div id="curveSvg">' + curveSvg(curve.points) + '</div>' +
+    '<p class="note" data-testid="curve-notes"' + (curve.notes ? '' : ' hidden') + ' style="margin:8px 0">' + esc(curve.notes || '') + '</p>' +
+    '<p class="note" style="margin:8px 0 4px">Percent of rated flow</p>' +
+    '<div class="grid">' + perc.map((p, i) => '<div class="f"><label>Point ' + (i + 1) + ' %</label><input class="in" data-pct="' + i + '" data-testid="pct-' + i + '" inputmode="decimal" value="' + esc(p) + '" autocomplete="off"></div>').join('') + '</div>' +
+    '<div class="grid" style="margin-top:8px">' +
+    '<div class="f"><label for="cModel">Model on the curve</label><input class="in" id="cModel" value="' + esc(curve.pumpModel || '') + '" autocomplete="off"></div>' +
+    field('cFlow', 'Rated flow (m3/h)', curve.ratedFlow) +
+    field('cHead', 'Rated head (m)', curve.ratedHead) + field('cRpm', 'Speed (rpm)', curve.speedRpm) +
+    field('cMin', 'Min flow', curve.minFlow) + field('cMax', 'Max flow', curve.maxFlow) +
+    '</div><label class="note" for="cNotes">Notes</label><textarea class="in" id="cNotes">' + esc(curve.notes || '') + '</textarea>' +
+    '<div id="curvePts" style="margin-top:10px">' + pointEditor(curve.points) + '</div>' +
+    '<button class="btn ghost" type="button" id="addPt">Add point</button>';
+}
+function recommendedCard(set) {
+  const curve = set && set.curve;
+  if (!curve || !((curve.points && curve.points.length) || curve.readAt)) return '';
+  const rated = ratedForSet(set);
+  const result = recommendationForSet(set);
+  return '<div class="card" id="recommended" data-testid="recommended-flows"><h2>Recommended test flows</h2>' +
+    ratedLineHtml(rated) +
+    '<div id="recoList">' + flowRowsHtml(result) + '</div>' +
+    '<p class="note" id="recoSqueeze"' + (result.squeezed ? '' : ' hidden') + '>Some percentages sat outside the curve, so the points are spread across it and still include the rated flow.</p>' +
+    '<button class="btn primary" type="button" id="useFlows" data-testid="use-flows" style="margin-top:12px">Use these flows</button>' +
+    '<details class="fold" data-testid="show-curve-points"><summary>Show curve points</summary>' +
+    curveEditorHtml(curve, percentsForSet(set)) +
+    '</details></div>';
+}
+function refreshSetReco(set) {
+  if (!$('#recommended')) return;
+  const box = $('#recoList');
+  if (!box) return;
+  const result = recommendationForSet(set);
+  const note = $('#recoSqueeze');
+  if (note) note.hidden = !result.squeezed;
+  box.innerHTML = flowRowsHtml(result);
+  const shown = document.querySelector('#recommended [data-testid="rated-shown"]');
+  if (shown) {
+    const rated = ratedForSet(set);
+    shown.textContent = rated == null ? 'Rated flow not set' : ('Rated flow ' + rated + ' m3/h');
+  }
+}
+function writeCurveFromDom(set) {
+  const curve = set.curve || {};
+  const val = id => { const el = document.getElementById(id); return el ? el.value : null; };
+  if (val('cModel') !== null) curve.pumpModel = val('cModel').trim();
+  const ratedEl = document.getElementById('ratedFlow');
+  const cFlow = document.getElementById('cFlow');
+  let ratedRaw = null;
+  if (document.activeElement === ratedEl && ratedEl) ratedRaw = ratedEl.value;
+  else if (cFlow) ratedRaw = cFlow.value;
+  else if (ratedEl) ratedRaw = ratedEl.value;
+  if (ratedRaw !== null) curve.ratedFlow = C.num(ratedRaw);
+  if (val('cHead') !== null) curve.ratedHead = C.num(val('cHead'));
+  if (val('cRpm') !== null) curve.speedRpm = C.num(val('cRpm'));
+  if (val('cMin') !== null) curve.minFlow = C.num(val('cMin'));
+  if (val('cMax') !== null) curve.maxFlow = C.num(val('cMax'));
+  if (val('cNotes') !== null) curve.notes = val('cNotes').trim();
+  const notes = document.querySelector('[data-testid="curve-notes"]');
+  if (notes && val('cNotes') !== null) {
+    notes.textContent = curve.notes;
+    notes.hidden = !curve.notes;
+  }
+  if (document.getElementById('curvePts')) curve.points = readPointInputs(document);
+  set.curve = curve;
+  if (ratedEl && cFlow && document.activeElement === ratedEl) cFlow.value = ratedEl.value;
+  if (ratedEl && cFlow && document.activeElement === cFlow) ratedEl.value = cFlow.value;
+}
+function wireRecommended(set) {
+  const card = $('#recommended');
+  if (!card) return;
+  const change = $('#changeRated');
+  if (change) change.onclick = () => {
+    const box = $('#ratedEdit');
+    if (!box) return;
+    box.hidden = false;
+    const input = $('#ratedFlow');
+    if (input) input.focus();
+  };
+  card.addEventListener('input', e => {
+    const t = e.target;
+    if (!t || t.nodeType !== 1) return;
+    if (t.dataset && t.dataset.pct != null) {
+      flowPctBySet[set.id] = [...card.querySelectorAll('[data-pct]')].map(x => x.value.trim());
+      refreshSetReco(set);
+      return;
+    }
+    const watched = (t.dataset && t.dataset.cf) || t.id === 'cModel' || t.id === 'cFlow' || t.id === 'cHead' || t.id === 'cRpm' || t.id === 'cMin' || t.id === 'cMax' || t.id === 'cNotes' || t.id === 'ratedFlow';
+    if (!watched) return;
+    writeCurveFromDom(set);
+    queueSave('pumpSets', set);
+    refreshSetReco(set);
+    if (t.dataset && t.dataset.cf) {
+      const box = $('#curveSvg');
+      if (box) box.innerHTML = curveSvg(set.curve.points);
+    }
+  });
+  const add = $('#addPt');
+  if (add) add.onclick = () => {
+    const box = $('#curvePts');
+    if (!box) return;
+    const i = box.querySelectorAll('[data-cpoint]').length;
+    box.insertAdjacentHTML('beforeend', pointEditor([{}], i));
+  };
+  const use = $('#useFlows');
+  if (use) use.onclick = () => { saveFlowsOnPerf(set).catch(err => toast(err.message || 'Could not save the flows')); };
+}
+function applyFlowResult(rec, result) {
+  result.flows.forEach((f, i) => {
+    if (!rec.points[i]) return;
+    rec.points[i].targetFlow = f.flow;
+    rec.points[i].expectedHead = f.head == null ? '' : f.head;
+    rec.points[i].expectedEff = f.eff == null ? '' : f.eff;
+    rec.points[i].targetPercent = f.nominal != null ? f.nominal : f.percent;
+  });
+}
+async function saveFlowsOnPerf(set) {
+  const result = recommendationForSet(set);
+  if (!result.flows.length) { toast('Enter a rated flow first.'); return null; }
+  let recs = live(await by('records', 'projectId', set.projectId)).filter(r => r.type === 'perf' && r.pumpSetId === set.id);
+  recs.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  let rec = recs[0];
+  if (!rec) {
+    const project = await get('projects', set.projectId);
+    rec = {
+      id: uid(), projectId: set.projectId, type: 'perf', date: today(),
+      projectTitle: project ? (project.name || '') : '',
+      location: project ? (project.site || '') : '',
+      consultant: '', remarks: '',
+      pumpSetId: set.id,
+      points: C.emptyPoints(),
+      signatures: {
+        contractor: { name: (me && me.name) || '', company: COMPANY, date: today(), image: '' },
+        witness: { name: '', company: '', date: '', image: '' },
+        lap: { name: '', company: 'Lembaga Air Perak', date: '', image: '' }
+      },
+      createdBy: me && me.uid, createdAt: Date.now(), updatedAt: Date.now()
+    };
+  }
+  if (!rec.points || rec.points.length < 5) rec.points = C.emptyPoints();
+  const rated = ratedForSet(set);
+  if (rated != null) rec.ratedFlow = rated;
+  rec.flowPercents = percentsForSet(set).slice();
+  applyFlowResult(rec, result);
+  rec.updatedAt = Date.now();
+  await put('records', rec);
+  scheduleSync();
+  toast('Flows saved on the performance test.');
+  return rec;
 }
 function drawReco(rec, sets) {
   const box = $('#recoList');
-  if (!box) return;
+  if (!box || $('#recommended')) return;
   const set = (sets || []).find(s => s.id === rec.pumpSetId);
   const result = recommendationFor(rec, set);
   const note = $('#recoSqueeze');
   if (note) note.hidden = !result.squeezed;
-  box.innerHTML = recoRowsHtml(result);
+  box.innerHTML = flowRowsHtml(result);
+  const eff = $('#recoEff');
+  if (eff) eff.innerHTML = effLinesHtml(result);
+  const shown = document.querySelector('[data-testid="rated-shown"]');
+  if (shown) {
+    const rated = ratedOf(rec, set);
+    shown.textContent = rated == null ? 'Rated flow not set' : ('Rated flow ' + rated + ' m3/h');
+  }
 }
 function recoHtml(rec, set) {
   const perc = percentsOf(rec);
   const rated = ratedOf(rec, set);
   const result = recommendationFor(rec, set);
-  return '<div class="card" id="reco" data-testid="reco"><h2>Test flowrates</h2>' +
-    '<p class="note">Five flows around the rated duty. 100% is always one of them. Expected head is read off the curve so you know roughly where to throttle.</p>' +
-    '<div class="f" style="margin:8px 0"><label for="ratedFlow">Rated flow (m3/h)</label>' +
-    '<input class="in" id="ratedFlow" data-testid="rated-flow" inputmode="decimal" value="' + esc(rated == null ? '' : rated) + '" autocomplete="off"></div>' +
-    '<div class="grid">' + perc.map((p, i) => '<div class="f"><label>Point ' + (i + 1) + ' %</label><input class="in" data-pct="' + i + '" data-testid="pct-' + i + '" inputmode="decimal" value="' + esc(p) + '" autocomplete="off"></div>').join('') + '</div>' +
+  return '<div class="card" id="reco" data-testid="reco"><h2>Recommended test flows</h2>' +
+    ratedLineHtml(rated) +
+    '<div id="recoList">' + flowRowsHtml(result) + '</div>' +
     '<p class="note" id="recoSqueeze"' + (result.squeezed ? '' : ' hidden') + '>Some percentages sat outside the curve, so the points are spread across it and still include the rated flow.</p>' +
-    '<div id="recoList">' + recoRowsHtml(result) + '</div>' +
-    '<button class="btn primary" type="button" id="usePoints" data-testid="use-points">Use these points</button></div>';
+    '<button class="btn primary" type="button" id="usePoints" data-testid="use-points" style="margin-top:12px">Use these flows</button>' +
+    '<details class="fold" data-testid="reco-adjust"><summary>Adjust</summary>' +
+    '<div class="grid" style="margin-top:8px">' + perc.map((p, i) => '<div class="f"><label>Point ' + (i + 1) + ' %</label><input class="in" data-pct="' + i + '" data-testid="pct-' + i + '" inputmode="decimal" value="' + esc(p) + '" autocomplete="off"></div>').join('') + '</div>' +
+    '<div id="recoEff" data-testid="reco-eff">' + effLinesHtml(result) + '</div>' +
+    '</details></div>';
 }
 
 /* ---------- Boot ---------- */
