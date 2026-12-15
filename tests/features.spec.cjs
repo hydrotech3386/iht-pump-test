@@ -366,6 +366,9 @@ found = False
 for page in doc:
     t = page.get_text()
     if 'Pump curve' in t and 'Targets 1-5' in t:
+        for needle in ('20', '40', '60', '31.5'):
+            if needle not in t:
+                raise SystemExit('curve page missing ' + needle)
         zoom = 390 / float(page.rect.width)
         pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
         if pix.width != 390:
@@ -377,7 +380,7 @@ for page in doc:
         break
 if not found:
     raise SystemExit('Q-H page not found')
-`, pdfPath, path.join(ART, 'pdf_qh_targets.png')], { encoding: 'utf8' });
+`, pdfPath, path.join(ART, 'pdf_qh_ticks.png')], { encoding: 'utf8' });
   expect(qhPage.trim()).toBe('390');
   const photoPage = execFileSync('python3', ['-c', `
 import pymupdf, sys
