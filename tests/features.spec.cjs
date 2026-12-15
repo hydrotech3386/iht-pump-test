@@ -171,6 +171,11 @@ test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => 
   await expect(page.getByTestId('show-curve-points')).toBeVisible();
   expect(await page.getByTestId('show-curve-points').evaluate(el => el.open)).toBe(false);
   await expect(page.getByTestId('curve-chart')).toBeHidden();
+  await expect(page.locator('#recommended [data-testid="reco-chart"]')).toBeVisible();
+  await expect(page.locator('#recommended [data-testid="reco-mark"]')).toHaveCount(5);
+  await expect(page.locator('#recommended [data-testid="reco-mark"][data-duty="1"]')).toHaveAttribute('data-n', '3');
+  await expect(page.locator('#recommended [data-testid="reco-mark"][data-n="1"]')).toHaveAttribute('data-flow', '31.5');
+  await expect(page.locator('#recommended [data-testid="reco-mark"][data-n="1"]')).toHaveAttribute('data-head', '33.5');
   await expect(page.locator('#recommended .flow-row')).toHaveCount(5);
   await expect(page.getByTestId('rated-shown')).toHaveText('Rated flow 45 m3/h');
   await expect(page.getByTestId('reco-0')).toHaveText('1 31.5 m3/h 33.5 m');
@@ -189,7 +194,7 @@ test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => 
   expect(savedCurve.notes).toBe('Synthetic curve for the test.');
   expect(savedCurve.storagePath).toBe('pm/projects/demo-mawar/synthetic-pump-curve.pdf');
   await scrollCard(page, 'recommended-flows');
-  await shotPhone(page, 'phone_pump_set_recommended_flows.png');
+  await shotPhone(page, 'phone_reco_qh_chart.png');
 
   await page.getByTestId('show-curve-points').locator('summary').click();
   await expect(page.getByTestId('curve-chart')).toBeVisible();
@@ -197,10 +202,14 @@ test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => 
   await expect(page.getByTestId('pct-0')).toBeVisible();
   await page.getByTestId('pct-0').fill('60');
   await expect(page.getByTestId('reco-0')).toHaveText('1 27.0 m3/h 34.5 m');
+  await expect(page.locator('#recommended [data-testid="reco-mark"][data-n="1"]')).toHaveAttribute('data-flow', '27.0');
+  await expect(page.locator('#recommended [data-testid="reco-mark"][data-n="1"]')).toHaveAttribute('data-head', '34.5');
   await page.getByTestId('pct-0').fill('70');
   await expect(page.getByTestId('reco-0')).toHaveText('1 31.5 m3/h 33.5 m');
+  await expect(page.locator('#recommended [data-testid="reco-mark"][data-n="1"]')).toHaveAttribute('data-flow', '31.5');
   await page.getByTestId('cpoint-1-head').fill('20');
   await expect(page.getByTestId('reco-0')).toHaveText('1 31.5 m3/h 24.9 m');
+  await expect(page.locator('#recommended [data-testid="reco-mark"][data-n="1"]')).toHaveAttribute('data-head', '24.9');
   await page.getByTestId('cpoint-1-head').fill('36');
   await expect(page.getByTestId('reco-0')).toHaveText('1 31.5 m3/h 33.5 m');
   await page.getByTestId('show-curve-points').locator('summary').click();
@@ -212,6 +221,7 @@ test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => 
   await expect(page.getByTestId('rated-shown')).toHaveText('Rated flow 50 m3/h');
   await expect(page.getByTestId('reco-0')).toHaveText('1 35.0 m3/h 32.8 m');
   await expect(page.getByTestId('reco-2')).toHaveText('3 50.0 m3/h 27.5 m');
+  await expect(page.locator('#recommended [data-testid="reco-mark"][data-duty="1"]')).toHaveAttribute('data-flow', '50.0');
   await page.getByTestId('rated-flow').fill('45');
   await expect(page.getByTestId('reco-0')).toHaveText('1 31.5 m3/h 33.5 m');
 
@@ -232,6 +242,9 @@ test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => 
   await page.getByTestId('new-perf').click();
   await expect(page.getByTestId('rated-flow')).toHaveValue('45');
   await expect(page.getByTestId('rated-shown')).toHaveText('Rated flow 45 m3/h');
+  await expect(page.locator('#reco [data-testid="reco-chart"]')).toBeVisible();
+  await expect(page.locator('#reco [data-testid="reco-mark"]')).toHaveCount(5);
+  await expect(page.locator('#reco [data-testid="reco-mark"][data-duty="1"]')).toHaveAttribute('data-n', '3');
   await expect(page.locator('#reco .flow-row')).toHaveCount(5);
   await expect(page.getByTestId('reco-0')).toHaveText('1 31.5 m3/h 33.5 m');
   await expect(page.getByTestId('reco-1')).toHaveText('2 38.3 m3/h 32.1 m');
@@ -250,8 +263,11 @@ test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => 
   await expect(page.getByTestId('reco-0')).not.toContainText('eff');
   await page.getByTestId('pct-0').fill('60');
   await expect(page.getByTestId('reco-0')).toHaveText('1 27.0 m3/h 34.5 m');
+  await expect(page.locator('#reco [data-testid="reco-mark"][data-n="1"]')).toHaveAttribute('data-flow', '27.0');
+  await expect(page.locator('#reco [data-testid="reco-mark"][data-n="1"]')).toHaveAttribute('data-head', '34.5');
   await page.getByTestId('pct-0').fill('70');
   await expect(page.getByTestId('reco-0')).toHaveText('1 31.5 m3/h 33.5 m');
+  await expect(page.locator('#reco [data-testid="reco-mark"][data-n="1"]')).toHaveAttribute('data-flow', '31.5');
   await page.getByTestId('use-points').click();
   await expect(page.getByTestId('target-0')).toContainText('31.5');
   await expect(page.getByTestId('target-0')).toContainText('33.52');
@@ -341,6 +357,28 @@ test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => 
   expect(text).toContain('33.52');
   expect(text).toContain('Pump curve');
   expect(text).toContain('Synthetic curve for the test.');
+  expect(text).toContain('Targets 1-5');
+  const qhPage = execFileSync('python3', ['-c', `
+import pymupdf, sys
+doc = pymupdf.open(sys.argv[1])
+out = sys.argv[2]
+found = False
+for page in doc:
+    t = page.get_text()
+    if 'Pump curve' in t and 'Targets 1-5' in t:
+        zoom = 390 / float(page.rect.width)
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+        if pix.width != 390:
+            zoom = zoom * 390 / pix.width
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+        pix.save(out)
+        print(pix.width)
+        found = True
+        break
+if not found:
+    raise SystemExit('Q-H page not found')
+`, pdfPath, path.join(ART, 'pdf_qh_targets.png')], { encoding: 'utf8' });
+  expect(qhPage.trim()).toBe('390');
   const photoPage = execFileSync('python3', ['-c', `
 import pymupdf, sys
 doc = pymupdf.open(sys.argv[1])

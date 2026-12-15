@@ -98,6 +98,8 @@ label.btn input,.pick input{position:absolute;inset:0;opacity:0;width:100%;heigh
 .aiwas{font-size:12px;color:var(--warn);margin-top:3px}
 .airev{display:grid;grid-template-columns:1fr;gap:12px}
 .chart{width:100%;height:auto;background:var(--field);border-radius:10px;display:block;margin:8px 0}
+.reco-chart{margin:6px 0 2px}
+.reco-chart .chart{margin:0}
 .spin{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--red);border-radius:50%;margin:12px auto;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .overlay{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.94);display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
@@ -1659,6 +1661,95 @@ function wireScan(set) {
   app.querySelectorAll('[data-reread]').forEach(btn => { btn.onclick = () => readNameplate(cur.set || set, btn.dataset.reread); });
 }
 
+function axisTicks(min, max) {
+  const span = max - min;
+  if (!(span > 0)) return [min];
+  const raw = span / 4;
+  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
+  const n = raw / pow;
+  const step = (n > 5 ? 10 : n > 2 ? 5 : n > 1 ? 2 : 1) * pow;
+  const ticks = [];
+  let v = Math.ceil((min + span * 0.02) / step) * step;
+  for (let i = 0; i < 6 && v < max - span * 0.02; i++, v += step) {
+    ticks.push(Math.round(v * 1000) / 1000);
+  }
+  return ticks;
+}
+function tickText(v) {
+  if (!Number.isFinite(v)) return '';
+  if (Math.abs(v) >= 100 || Math.abs(v - Math.round(v)) < 0.05) return String(Math.round(v));
+  return (Math.round(v * 10) / 10).toFixed(1);
+}
+function dutyIndex(flows, result) {
+  if (!result || result.duty == null) return -1;
+  let idx = -1, best = Infinity;
+  (flows || []).forEach((f, i) => {
+    const q = C.num(f && f.flow);
+    if (q === null) return;
+    const d = Math.abs(q - Number(result.duty));
+    if (d < best) { best = d; idx = i; }
+  });
+  return best < 0.2 ? idx : -1;
+}
+/* Q-H curve with the five recommended flows marked. The rated (100%) point is the larger red dot. */
+function recoChartSvg(points, result) {
+  const pts = C.curvePoints(points);
+  const flows = (result && result.flows) || [];
+  const duty = dutyIndex(flows, result);
+  const marks = [];
+  flows.forEach((f, i) => {
+    const flow = C.num(f && f.flow);
+    const head = C.num(f && f.head);
+    if (flow === null || head === null) return;
+    marks.push({ n: i + 1, flow: flow, head: head, duty: i === duty });
+  });
+  if (pts.length < 2 && !marks.length) return '<p class="note">At least two curve points are needed to draw the chart.</p>';
+  const w = 360, h = 236, L = 46, T = 18, R = 16, B = 42;
+  const qs = pts.map(p => p.flow).concat(marks.map(m => m.flow));
+  const hs = pts.map(p => p.head).concat(marks.map(m => m.head));
+  let minQ = Math.min.apply(null, qs), maxQ = Math.max.apply(null, qs);
+  let minH = Math.min(0, Math.min.apply(null, hs)), maxH = Math.max.apply(null, hs);
+  if (maxQ - minQ < 1e-6) maxQ = minQ + 1;
+  if (maxH - minH < 1e-6) maxH = minH + 1;
+  const padQ = (maxQ - minQ) * 0.08, padH = (maxH - minH) * 0.12;
+  minQ -= padQ;
+  maxQ += padQ * 0.4;
+  minH -= padH * 0.35;
+  maxH += padH;
+  const iw = w - L - R, ih = h - T - B;
+  const X = q => L + (q - minQ) / (maxQ - minQ) * iw;
+  const Y = hv => T + ih - (hv - minH) / (maxH - minH) * ih;
+  const xt = axisTicks(minQ, maxQ), yt = axisTicks(minH, maxH);
+  const grid = xt.map(v => {
+    const x = X(v).toFixed(1);
+    return '<line x1="' + x + '" y1="' + T + '" x2="' + x + '" y2="' + (T + ih) + '" stroke="#3a4a6b" stroke-width="1"/>' +
+      '<text x="' + x + '" y="' + (T + ih + 14) + '" fill="#a9b3c6" font-size="11" text-anchor="middle">' + tickText(v) + '</text>';
+  }).join('') + yt.map(v => {
+    const y = Y(v).toFixed(1);
+    return '<line x1="' + L + '" y1="' + y + '" x2="' + (L + iw) + '" y2="' + y + '" stroke="#3a4a6b" stroke-width="1"/>' +
+      '<text x="' + (L - 6) + '" y="' + y + '" fill="#a9b3c6" font-size="11" text-anchor="end" dominant-baseline="middle">' + tickText(v) + '</text>';
+  }).join('');
+  const line = pts.length >= 2 ? '<polyline points="' + pts.map(p => X(p.flow).toFixed(1) + ',' + Y(p.head).toFixed(1)).join(' ') + '" fill="none" stroke="#5aa2ff" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>' : '';
+  const dots = marks.map(m => {
+    const x = X(m.flow).toFixed(1), y = Y(m.head).toFixed(1);
+    const r = m.duty ? 11 : 8;
+    const fill = m.duty ? '#e94560' : '#0f3460';
+    const stroke = m.duty ? '#fff' : '#5aa2ff';
+    return '<g data-testid="reco-mark" data-n="' + m.n + '" data-flow="' + esc(fmt1(m.flow)) + '" data-head="' + esc(fmt1(m.head)) + '" data-duty="' + (m.duty ? '1' : '0') + '">' +
+      '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="2"/>' +
+      '<text x="' + x + '" y="' + y + '" fill="#fff" font-size="11" font-weight="700" text-anchor="middle" dominant-baseline="central">' + m.n + '</text></g>';
+  }).join('');
+  return '<svg viewBox="0 0 ' + w + ' ' + h + '" class="chart" data-testid="reco-chart" role="img" aria-label="Recommended flows on the pump curve">' +
+    grid +
+    '<line x1="' + L + '" y1="' + T + '" x2="' + L + '" y2="' + (T + ih) + '" stroke="#8ea0bd" stroke-width="1.25"/>' +
+    '<line x1="' + L + '" y1="' + (T + ih) + '" x2="' + (L + iw) + '" y2="' + (T + ih) + '" stroke="#8ea0bd" stroke-width="1.25"/>' +
+    line + dots +
+    '<text x="' + L + '" y="12" fill="#a9b3c6" font-size="11">Head (m)</text>' +
+    '<text x="' + (L + iw / 2) + '" y="' + (h - 8) + '" fill="#a9b3c6" font-size="11" text-anchor="middle">Flow (m3/h)</text>' +
+    '<circle cx="' + (w - 78) + '" cy="10" r="4.5" fill="#e94560"/>' +
+    '<text x="' + (w - 70) + '" y="14" fill="#f2f4f8" font-size="11">Duty</text>' +
+    '</svg>';
+}
 function curveSvg(points) {
   const pts = C.curvePoints(points);
   if (pts.length < 2) return '<p class="note">At least two points are needed to draw the curve.</p>';
@@ -1950,6 +2041,7 @@ function recommendedCard(set) {
   const result = recommendationForSet(set);
   return '<div class="card" id="recommended" data-testid="recommended-flows"><h2>Recommended test flows</h2>' +
     ratedLineHtml(rated) +
+    '<div id="recoChart" class="reco-chart">' + recoChartSvg(curve.points, result) + '</div>' +
     '<div id="recoList">' + flowRowsHtml(result) + '</div>' +
     '<p class="note" id="recoSqueeze"' + (result.squeezed ? '' : ' hidden') + '>Some percentages sat outside the curve, so the points are spread across it and still include the rated flow.</p>' +
     '<button class="btn primary" type="button" id="useFlows" data-testid="use-flows" style="margin-top:12px">Use these flows</button>' +
@@ -1965,6 +2057,8 @@ function refreshSetReco(set) {
   const note = $('#recoSqueeze');
   if (note) note.hidden = !result.squeezed;
   box.innerHTML = flowRowsHtml(result);
+  const chart = $('#recoChart');
+  if (chart) chart.innerHTML = recoChartSvg(set.curve && set.curve.points, result);
   const shown = document.querySelector('#recommended [data-testid="rated-shown"]');
   if (shown) {
     const rated = ratedForSet(set);
@@ -2087,6 +2181,8 @@ function drawReco(rec, sets) {
   const note = $('#recoSqueeze');
   if (note) note.hidden = !result.squeezed;
   box.innerHTML = flowRowsHtml(result);
+  const chart = $('#recoChart');
+  if (chart) chart.innerHTML = recoChartSvg((set && set.curve && set.curve.points) || [], result);
   const eff = $('#recoEff');
   if (eff) eff.innerHTML = effLinesHtml(result);
   const shown = document.querySelector('[data-testid="rated-shown"]');
@@ -2101,6 +2197,7 @@ function recoHtml(rec, set) {
   const result = recommendationFor(rec, set);
   return '<div class="card" id="reco" data-testid="reco"><h2>Recommended test flows</h2>' +
     ratedLineHtml(rated) +
+    '<div id="recoChart" class="reco-chart">' + recoChartSvg((set && set.curve && set.curve.points) || [], result) + '</div>' +
     '<div id="recoList">' + flowRowsHtml(result) + '</div>' +
     '<p class="note" id="recoSqueeze"' + (result.squeezed ? '' : ' hidden') + '>Some percentages sat outside the curve, so the points are spread across it and still include the rated flow.</p>' +
     '<button class="btn primary" type="button" id="usePoints" data-testid="use-points" style="margin-top:12px">Use these flows</button>' +

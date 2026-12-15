@@ -643,9 +643,27 @@ function ensure(doc, y, need) {
     const subLines = doc.splitTextToSize(sub || 'Q-H from the saved curve', 260);
     doc.text(subLines.slice(0, 2), 14, 22);
 
-    const plot = { x: 22, y: 36, w: doc.internal.pageSize.getWidth() - 44, h: 120 };
-    const qs = pts.map(function (p) { return p.flow; }).concat(measured.map(function (m) { return m.flow; }));
-    const hs = pts.map(function (p) { return p.head; }).concat(measured.map(function (m) { return m.head; }));
+    const targets = targetRows(rec, rawSet).map(function (r, i) {
+      const q = C.num(r.flow);
+      const hv = C.num(r.head);
+      if (q === null || hv === null) return null;
+      return { n: i + 1, flow: q, head: hv, percent: C.num(r.percent) };
+    }).filter(Boolean);
+    let dutyAt = -1;
+    let dutyBest = Infinity;
+    targets.forEach(function (t, i) {
+      if (t.percent === null) return;
+      const d = Math.abs(t.percent - 100);
+      if (d < dutyBest) { dutyBest = d; dutyAt = i; }
+    });
+    if (dutyBest > 2) dutyAt = -1;
+    const plot = { x: 28, y: 36, w: doc.internal.pageSize.getWidth() - 50, h: 112 };
+    const qs = pts.map(function (p) { return p.flow; })
+      .concat(measured.map(function (m) { return m.flow; }))
+      .concat(targets.map(function (t) { return t.flow; }));
+    const hs = pts.map(function (p) { return p.head; })
+      .concat(measured.map(function (m) { return m.head; }))
+      .concat(targets.map(function (t) { return t.head; }));
     let minQ = Math.min.apply(null, qs);
     let maxQ = Math.max.apply(null, qs);
     let minH = Math.min.apply(null, hs.concat([0]));
@@ -671,14 +689,36 @@ function ensure(doc, y, need) {
     }
     doc.setFillColor(176, 30, 36);
     measured.forEach(function (m) { doc.circle(X(m.flow), Y(m.head), 1.4, 'F'); });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    targets.forEach(function (t, i) {
+      const x = X(t.flow);
+      const y = Y(t.head);
+      const duty = i === dutyAt;
+      doc.setFillColor(duty ? 176 : 20, duty ? 30 : 90, duty ? 36 : 160);
+      doc.circle(x, y, duty ? 1.7 : 1.35, 'F');
+      if (duty) {
+        doc.setDrawColor(176, 30, 36);
+        doc.setLineWidth(0.45);
+        doc.circle(x, y, 2.6, 'S');
+      }
+      doc.setTextColor(duty ? 176 : 20, duty ? 30 : 70, duty ? 36 : 120);
+      const label = String(t.n);
+      let ly = y - 2.6;
+      if (ly < plot.y + 3) ly = y + 3.6;
+      doc.text(label, x + 2.1, ly);
+    });
+    doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(20);
     doc.text('Flow (m3/h)', plot.x + plot.w / 2, plot.y + plot.h + 8, { align: 'center' });
     doc.text('Head (m)', plot.x, plot.y - 2);
     doc.setTextColor(20, 90, 160);
-    doc.text('Curve', plot.x, plot.y + plot.h + 16);
+    doc.text('Curve', plot.x, plot.y + plot.h + 14);
+    doc.setTextColor(20, 70, 120);
+    doc.text(targets.length ? 'Targets 1-5. Ring marks the rated flow.' : '', plot.x + 22, plot.y + plot.h + 14);
     doc.setTextColor(176, 30, 36);
-    doc.text(measured.length ? 'Measured points' : 'Measured points appear once flow and head are filled in', plot.x + 24, plot.y + plot.h + 16);
+    doc.text(measured.length ? 'Measured points' : 'Measured points appear once flow and head are filled in', plot.x, plot.y + plot.h + 19);
     footer(doc);
   }
 
