@@ -54,6 +54,64 @@ test('blank inputs stay blank, and min/max flow are ignored', () => {
   assert.equal(r.dp, 4);
 });
 
+const SAMPLE_CURVE = [
+  { flow: 0, head: 40, eff: 0, powerKw: 2.2 },
+  { flow: 20, head: 36, eff: 60, powerKw: 4.1 },
+  { flow: 45, head: 30.6, eff: 75, powerKw: 5.5 },
+  { flow: 70, head: 15, eff: 55, powerKw: 7.4 }
+];
+
+test('recommended flows stay on the default percentages and interpolate the curve', () => {
+  const r = calc.recommendFlows({
+    ratedFlow: 45,
+    points: SAMPLE_CURVE,
+    minFlow: 0,
+    maxFlow: 70
+  });
+  assert.equal(r.squeezed, false);
+  assert.deepEqual(r.flows.map(f => f.flow), [31.5, 38.25, 45, 51.75, 58.5]);
+  assert.deepEqual(r.flows.map(f => f.percent), [70, 85, 100, 115, 130]);
+  assert.equal(r.flows[2].head, 30.6);
+  assert.equal(r.flows[0].head, 33.52);
+  assert.equal(r.flows[1].head, 32.06);
+  assert.equal(r.flows[3].head, 26.39);
+  assert.equal(r.flows[4].head, 22.18);
+  assert.equal(r.flows[0].eff, 66.9);
+  assert.equal(r.flows[2].eff, 75);
+  assert.ok(r.flows.some(f => f.flow === 45));
+});
+
+test('clamped flows that pile up are spread across the curve and still include duty', () => {
+  const r = calc.recommendFlows({
+    ratedFlow: 45,
+    points: [
+      { flow: 0, head: 40 },
+      { flow: 45, head: 30 },
+      { flow: 70, head: 15 }
+    ]
+  });
+  assert.equal(r.squeezed, true);
+  assert.equal(r.lo, 45);
+  assert.equal(r.hi, 70);
+  assert.deepEqual(r.flows.map(f => f.flow), [45, 51.25, 57.5, 63.75, 70]);
+  assert.ok(r.flows.some(f => f.flow === 45));
+});
+
+test('a rated flow with no curve still gives the five percentage points', () => {
+  const r = calc.recommendFlows({ ratedFlow: '100', percents: [70, 85, 100, 115, 130] });
+  assert.deepEqual(r.flows.map(f => f.flow), [70, 85, 100, 115, 130]);
+  assert.ok(r.flows.every(f => f.head === null));
+  const forced = calc.recommendFlows({ ratedFlow: 80, percents: [50, 60, 70, 80, 90] });
+  assert.ok(forced.flows.some(f => f.flow === 80));
+});
+
+test('video limits reject a huge file and a long clip', () => {
+  assert.equal(calc.videoProblem(10 * 1024 * 1024, 90), '');
+  assert.equal(calc.videoProblem(calc.VIDEO_MAX_BYTES, 122), '');
+  assert.match(calc.videoProblem(calc.VIDEO_MAX_BYTES + 1, 10), /100 MB/);
+  assert.match(calc.videoProblem(1000, 180), /shorter clip/);
+});
+
 test('alignment tolerance and bearing temperature limit', () => {
   assert.equal(calc.ALIGN_TOL_MM, 0.25);
   assert.equal(calc.TEMP_LIMIT_C, 70);

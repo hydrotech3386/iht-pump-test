@@ -79,6 +79,32 @@ canvas.sig{display:block;width:100%;height:140px;background:#fff;border-radius:1
 .sheetwrap{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.65);display:flex;align-items:flex-end;justify-content:center}
 .sheet{width:100%;max-width:720px;background:var(--card);border-radius:16px 16px 0 0;padding:18px 14px calc(16px + env(safe-area-inset-bottom));max-height:90vh;overflow:auto}
 .sheet h3{font-size:17px;margin-bottom:8px}
+label.btn{position:relative}
+label.btn input,.pick input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.btn+label.btn,label.btn+.btn{margin-top:8px}
+.pick{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px}
+.pick label{position:relative;display:flex;align-items:center;justify-content:center;min-height:48px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--raise);font-weight:700;font-size:13px;text-align:center}
+.thumbs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.thumbs:empty{display:none}
+.thumbs button{padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#000;aspect-ratio:1}
+.thumbs img,.thumbs video{display:block;width:100%;height:100%;object-fit:cover}
+.mstat{font-size:12px;color:var(--muted);margin-top:4px}
+.mprog{height:6px;background:var(--field);border-radius:99px;overflow:hidden;margin-top:4px}
+.mprog span{display:block;height:100%;background:var(--ok)}
+.aipic{display:block;width:100%;max-height:28vh;object-fit:contain;background:#000;border-radius:10px;margin:8px 0 12px}
+.aiwas{font-size:12px;color:var(--warn);margin-top:3px}
+.airev{display:grid;grid-template-columns:1fr;gap:12px}
+.chart{width:100%;height:auto;background:var(--field);border-radius:10px;display:block;margin:8px 0}
+.spin{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--red);border-radius:50%;margin:12px auto;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.overlay{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.94);display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+.overlay .cap{padding:12px 14px;font-weight:600}
+.overlay .pic{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+.overlay img,.overlay video{max-width:100%;max-height:100%}
+.overlay .acts{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 12px}
+.reco-row{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.reco-row span{flex:none;white-space:nowrap}
+.reco-row b{font-weight:700;text-align:right}
 </style>
 </head>
 <body>
@@ -88,6 +114,8 @@ canvas.sig{display:block;width:100%;height:140px;background:#fff;border-radius:1
 <script src="vendor/firebase-app-compat.js"></script>
 <script src="vendor/firebase-auth-compat.js"></script>
 <script src="vendor/firebase-database-compat.js"></script>
+<script src="vendor/firebase-storage-compat.js"></script>
+<script src="vendor/firebase-functions-compat.js"></script>
 <script src="js/calc.js"></script>
 <script src="js/pdf.js"></script>
 <script>
@@ -107,6 +135,14 @@ const TYPE_LABEL = { perf: 'Performance', align: 'Alignment', vib: 'Vibration', 
 const app = document.getElementById('app');
 const params = new URLSearchParams(location.search);
 const E2E = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && params.has('e2e');
+const SEED_DOCUMENTS = {
+  'doc-mawar-curve': {
+    id: 'doc-mawar-curve', projectId: 'demo-mawar', name: 'Synthetic pump curve.pdf',
+    type: 'application/pdf', size: 24000,
+    storagePath: 'pm/projects/demo-mawar/synthetic-pump-curve.pdf',
+    uploadedAt: '2026-01-01T00:00:00.000Z'
+  }
+};
 const SEED_PROJECTS = {
   'demo-mawar': { id: 'demo-mawar', name: 'Taman Mawar Tank', client: 'Example Developer Sdn Bhd', site: 'Lot 12, Jalan Mawar, Ipoh', status: 'active', projectType: 'Water tank' },
   'demo-booster': { id: 'demo-booster', name: 'Kampung Air Booster', client: 'Sample Council', site: 'Jalan Bukit, Kampar', status: 'active', projectType: 'Booster' }
@@ -129,12 +165,14 @@ let dbh, opening = null;
 function openDB() {
   if (opening) return opening;
   opening = new Promise((res, rej) => {
-    const r = indexedDB.open('iht-pump-test', 1);
+    const r = indexedDB.open('iht-pump-test', 2);
     r.onupgradeneeded = () => {
       const d = r.result;
       if (!d.objectStoreNames.contains('projects')) d.createObjectStore('projects', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('pumpSets')) d.createObjectStore('pumpSets', { keyPath: 'id' }).createIndex('projectId', 'projectId');
       if (!d.objectStoreNames.contains('records')) d.createObjectStore('records', { keyPath: 'id' }).createIndex('projectId', 'projectId');
+      if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('documents')) d.createObjectStore('documents', { keyPath: 'id' }).createIndex('projectId', 'projectId');
     };
     r.onsuccess = () => { dbh = r.result; dbh.onversionchange = () => dbh.close(); res(); };
     r.onerror = () => rej(r.error);
@@ -161,13 +199,16 @@ const isDirty = rec => !!rec && (!rec.syncedAt || (rec.updatedAt || 0) > rec.syn
 
 /* ---------- Cloud: Firebase, or an in-memory stand-in for tests ---------- */
 let cloud, me = null, online = false, syncErr = '', pendingN = 0, syncT = null;
-function createMemoryCloud(seed) {
-  const data = { 'pm/projects': clone(seed), 'pm/tests/pumpSets': {}, 'pm/tests/records': {} };
+function createMemoryCloud(seed, documents) {
+  const data = { 'pm/projects': clone(seed), 'pm/tests/pumpSets': {}, 'pm/tests/records': {}, 'pm/documents': clone(documents || {}) };
   const children = [];
   const conns = [];
   const values = [];
   const api = {
     online: true,
+    files: {},
+    calls: [],
+    handlers: {},
     setOnline(v) { this.online = v; conns.forEach(cb => cb(v)); },
     listenValue(path, cb) { values.push({ path, cb }); cb(clone(data[path] || {})); },
     listenChildren(path, hnd) {
@@ -189,17 +230,38 @@ function createMemoryCloud(seed) {
         else l.hnd.added(id, clone(bag[id]));
       });
     },
+    async upload(path, blob, contentType, onProgress) {
+      if (!this.online) { const e = new Error('offline'); e.code = 'OFFLINE'; throw e; }
+      if (onProgress) { onProgress(20); onProgress(65); onProgress(100); }
+      this.files[path] = { contentType: contentType, size: blob.size, blob: blob };
+    },
+    async removeFile(path) {
+      if (!this.online) { const e = new Error('offline'); e.code = 'OFFLINE'; throw e; }
+      delete this.files[path];
+    },
+    async download(path) {
+      const f = this.files[path];
+      return f && f.blob ? f.blob : null;
+    },
+    async call(name, payload) {
+      if (!this.online) { const e = new Error('offline'); e.code = 'unavailable'; throw e; }
+      this.calls.push({ name: name, data: payload });
+      const fn = this.handlers[name];
+      if (!fn) { const e = new Error(name + ' is not available'); e.code = 'not-found'; throw e; }
+      return await fn(payload);
+    },
     dump() { return clone(data); }
   };
   return api;
 }
 function createFirebaseCloud() {
-  let auth, fdb;
+  let auth, fdb, fst;
   return {
     async init() {
       if (!firebase.apps.length) firebase.initializeApp(FB_CONFIG);
       auth = firebase.auth();
       fdb = firebase.database();
+      fst = firebase.storage();
       this.auth = auth;
     },
     onAuth(cb) { auth.onAuthStateChanged(cb); },
@@ -222,10 +284,43 @@ function createFirebaseCloud() {
       ref.on('child_removed', s => hnd.removed(s.key));
     },
     listenConn(cb) { fdb.ref('.info/connected').on('value', s => cb(!!s.val())); },
-    async set(path, val) { await fdb.ref(path).set(val); }
+    async set(path, val) { await fdb.ref(path).set(val); },
+    async upload(path, blob, contentType, onProgress) {
+      const task = fst.ref(path).put(blob, { contentType: contentType || blob.type || 'application/octet-stream' });
+      await new Promise((res, rej) => {
+        task.on('state_changed', snap => {
+          if (onProgress && snap.totalBytes) onProgress(Math.round(100 * snap.bytesTransferred / snap.totalBytes));
+        }, rej, () => res());
+      });
+      try { return await task.snapshot.ref.getDownloadURL(); }
+      catch (e) { return ''; }
+    },
+    async removeFile(path) { await fst.ref(path).delete(); },
+    async download(path) {
+      const url = await fst.ref(path).getDownloadURL();
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('Could not download the file');
+      return await res.blob();
+    },
+    async call(name, payload) {
+      const fn = firebase.app().functions('asia-southeast1').httpsCallable(name, { timeout: 120000 });
+      const res = await fn(payload);
+      return res.data || {};
+    }
   };
 }
 
+async function replaceDocuments(allDocs) {
+  const ids = new Set();
+  for (const id of Object.keys(allDocs || {})) {
+    const d = allDocs[id];
+    if (!d || typeof d !== 'object') continue;
+    const rec = Object.assign({ id: id }, d, { id: d.id || id });
+    ids.add(rec.id);
+    await put('documents', rec);
+  }
+  for (const d of await all('documents')) if (!ids.has(d.id)) await del('documents', d.id);
+}
 async function replaceProjects(allProjects) {
   const ids = new Set();
   for (const id of Object.keys(allProjects || {})) {
@@ -251,7 +346,9 @@ async function mergeRemote(store, id, val) {
   remoteChanged();
 }
 function startSync() {
+  resetStuckUploads().catch(e => console.warn(e));
   cloud.listenValue('pm/projects', allProjects => { replaceProjects(allProjects).then(remoteChanged).catch(e => console.warn(e)); });
+  cloud.listenValue('pm/documents', allDocs => { replaceDocuments(allDocs).catch(e => console.warn(e)); });
   ['pumpSets', 'records'].forEach(store => {
     cloud.listenChildren('pm/tests/' + store, {
       added: (id, v) => mergeRemote(store, id, v),
@@ -265,6 +362,7 @@ function startSync() {
 async function scanPending() {
   let n = 0;
   for (const s of ['pumpSets', 'records']) for (const o of await all(s)) if (isDirty(o)) n++;
+  for (const f of await all('files')) if (f && f.status !== 'done') n++;
   pendingN = n;
   paintStatus();
 }
@@ -288,6 +386,7 @@ async function pushAll() {
   await flush();
   if (!me || !online) { await scanPending(); return; }
   syncErr = '';
+  await uploadFiles();
   for (const store of ['pumpSets', 'records']) {
     for (const obj of await all(store)) {
       if (!isDirty(obj)) continue;
@@ -354,6 +453,7 @@ async function route(keepScroll) {
   if (!me) return;
   const my = ++routeToken;
   await flush();
+  clearUrls();
   const parts = (location.hash || '#/').split('/');
   const kind = parts[1] || '';
   const a = parts[2] || '';
@@ -489,7 +589,7 @@ async function signOut() {
   if (pendingN) return toast(pendingN + ' change' + (pendingN === 1 ? ' has' : 's have') + ' not synced yet. Connect to signal first.');
   if (!confirm('Sign out of this phone? Drafts saved here will be removed from the phone. Synced tests stay in the cloud.')) return;
   started = false;
-  await Promise.all(['projects', 'pumpSets', 'records'].map(s => req(s, 'readwrite', o => o.clear())));
+  await Promise.all(['projects', 'pumpSets', 'records', 'files', 'documents'].map(s => req(s, 'readwrite', o => o.clear())));
   localStorage.removeItem('pt-me-' + me.uid);
   me = null;
   await cloud.signOut();
@@ -647,34 +747,45 @@ async function renderSet(projectId, setId, my) {
   if (my !== routeToken) return;
   s.pump = s.pump || {}; s.motor = s.motor || {}; s.inverter = s.inverter || {};
   cur = { set: s };
+  const fileMap = {};
+  (await all('files')).forEach(f => { if (f && f.ownerId === s.id) fileMap[f.id] = f; });
   const nest = (group, key, id, label, mode) =>
     '<div class="f"><label for="' + id + '">' + label + '</label><input class="in" id="' + id + '" data-g="' + group + '" data-gk="' + key + '" value="' + esc(s[group][key]) + '"' + (mode ? ' inputmode="decimal"' : '') + ' autocomplete="off"></div>';
   app.innerHTML = head('Pump set', true) + '<main>' +
-    '<div class="card"><h2>Pump</h2><div class="grid">' +
+    '<div class="card"><h2>Pump</h2>' + scanBar('pump', s) + '<div class="grid">' +
     field('pno', 'Pump no.', s.pumpNo, 'pumpNo') +
     nest('pump', 'make', 'pmake', 'Make') + nest('pump', 'model', 'pmodel', 'Model') +
     nest('pump', 'capacity', 'pcap', 'Capacity (m3/h)', 1) + nest('pump', 'head', 'phead', 'Head (m)', 1) +
     '</div></div>' +
-    '<div class="card"><h2>Motor</h2><div class="grid">' +
+    '<div class="card"><h2>Motor</h2>' + scanBar('motor', s) + '<div class="grid">' +
     nest('motor', 'make', 'mmake', 'Make') + nest('motor', 'model', 'mmodel', 'Model') +
     nest('motor', 'kW', 'mkw', 'Power (kW)', 1) + nest('motor', 'maxAmp', 'mamp', 'Max amps', 1) +
     nest('motor', 'pf', 'mpf', 'Power factor', 1) + nest('motor', 'eff', 'meff', 'Efficiency', 1) +
-    '</div><p class="note">Power factor and efficiency: enter 0.87 or 87. Both mean the same.</p></div>' +
+    '</div><p class="note">Power factor is typed by hand. Efficiency: enter 0.87 or 87. Both mean the same. The AI reader has no power factor.</p></div>' +
     '<div class="card"><h2>Inverter and pipes</h2><div class="grid">' +
     nest('inverter', 'hz', 'ihz', 'Inverter Hz', 1) + nest('inverter', 'eff', 'ieff', 'Inverter efficiency', 1) +
     field('sd', 'Suction diameter (mm)', s.suctionDia, 'suctionDia', { mode: 'decimal' }) +
     field('dd', 'Discharge diameter (mm)', s.dischargeDia, 'dischargeDia', { mode: 'decimal' }) +
     '</div></div>' +
+    curveCard(s) + mediaCard(s, fileMap) +
     '<button class="btn danger" id="delSet">Delete this pump set</button></main>';
   $('#bk').onclick = () => go('#/p/' + projectId);
   bindKeys(s, 'pumpSets');
   app.querySelectorAll('[data-g]').forEach(el => {
     el.oninput = () => { s[el.dataset.g][el.dataset.gk] = el.value; queueSave('pumpSets', s); };
   });
+  wireScan(s);
+  wireCurve(s);
+  wireMedia('pumpSets', s);
   $('#delSet').onclick = async () => {
     if (!confirm('Delete this pump set? Tests that use it keep their readings, but the nameplate will be blank.')) return;
     s.deleted = true;
     await flush();
+    for (const f of await all('files')) {
+      if (!f || f.ownerId !== s.id) continue;
+      if (f.status === 'done') { f.status = 'delete'; delete f.blob; await put('files', f); }
+      else await del('files', f.id);
+    }
     await put('pumpSets', s);
     scheduleSync(0);
     go('#/p/' + projectId);
@@ -794,7 +905,7 @@ async function savePdf(rec) {
   await flush();
   const project = await get('projects', rec.projectId);
   const sets = live(await by('pumpSets', 'projectId', rec.projectId));
-  const doc = window.IHTPDF.build(rec, { project: project, pumpSets: sets });
+  const doc = window.IHTPDF.build(rec, { project: project, pumpSets: sets, media: await mediaForPdf(rec) });
   const safe = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'test';
   const name = safe((TYPE_LABEL[rec.type] || 'Test') + ' - ' + (rec.projectTitle || (project && project.name) || 'project')) + '.pdf';
   const blob = doc.output('blob');
@@ -828,6 +939,8 @@ async function renderTest(id, my) {
   if (!rec || rec.deleted) { location.replace('#/'); return; }
   const project = await get('projects', rec.projectId);
   const sets = live(await by('pumpSets', 'projectId', rec.projectId));
+  const fileMap = {};
+  (await all('files')).forEach(f => { if (f && f.ownerId === rec.id) fileMap[f.id] = f; });
   if (my !== routeToken) return;
   rec.signatures = rec.signatures || { contractor: {}, witness: {}, lap: {} };
   cur = { record: rec };
@@ -840,11 +953,13 @@ async function renderTest(id, my) {
     '<p class="note" style="margin-bottom:10px">' + esc(project ? project.name : '') + (project && project.client ? ' · ' + esc(project.client) : '') + '</p>' +
     body + sigHtml(rec) +
     '<div class="f full" style="margin-bottom:12px"><label for="rem">Remarks</label><textarea class="in" id="rem" data-k="remarks" data-testid="remarks">' + esc(rec.remarks) + '</textarea></div>' +
+    mediaCard(rec, fileMap) +
     '<button class="btn primary" id="pdf" data-testid="pdf">PDF</button>' +
     '<button class="btn danger" id="delRec">Delete this test</button></main>';
   $('#bk').onclick = () => go('#/p/' + rec.projectId);
   bindKeys(rec, 'records');
   wireTest(rec, sets);
+  wireMedia('records', rec);
   mountPads(rec);
   if (rec.type === 'perf') refreshCalcs(rec, sets);
   $('#pdf').onclick = () => savePdf(rec).catch(e => toast(e.message));
@@ -852,6 +967,11 @@ async function renderTest(id, my) {
     if (!confirm('Delete this test?')) return;
     rec.deleted = true;
     pending = null;
+    for (const f of await all('files')) {
+      if (!f || f.ownerId !== rec.id) continue;
+      if (f.status === 'done') { f.status = 'delete'; delete f.blob; await put('files', f); }
+      else await del('files', f.id);
+    }
     await put('records', rec);
     scheduleSync(0);
     go('#/p/' + rec.projectId);
@@ -862,7 +982,7 @@ function perfBody(rec, sets) {
   const set = sets.find(s => s.id === rec.pumpSetId);
   const cards = (rec.points || []).map((pt, i) => '<div class="card"><h2>Test ' + (i + 1) + '</h2><div class="grid">' +
     inputPI(i, 'flowMin', 'Flow min (m3/h)', pt.flowMin) + inputPI(i, 'flowMax', 'Flow max (m3/h)', pt.flowMax) +
-    inputPI(i, 'flowAvg', 'Flow average (m3/h)', pt.flowAvg) + inputPI(i, 'p1', 'Suction P1 (m)', pt.p1) +
+    inputPI(i, 'flowAvg', 'Flow average (m3/h)', pt.flowAvg, rec) + inputPI(i, 'p1', 'Suction P1 (m)', pt.p1) +
     inputPI(i, 'p2', 'Discharge P2 (m)', pt.p2) + inputPI(i, 'dh', 'H2 − H1 (m)', pt.dh) +
     inputPI(i, 'volts', 'Voltmeter (V)', pt.volts) + inputPI(i, 'amps', 'Ammeter (A)', pt.amps) +
     '</div><div class="outs">' +
@@ -873,13 +993,19 @@ function perfBody(rec, sets) {
   return commonHead(rec) +
     '<div class="card"><h2>Pump set</h2><select class="in" id="pumpPick" data-testid="pump-pick">' + setOptions(sets, rec.pumpSetId) + '</select>' +
     '<p class="note" id="spec" style="margin-top:8px">' + esc(specBlurb(set)) + '</p></div>' +
-    '<p class="note">Grey cells on the paper form are the measured values. Results use g = 9.81 for velocity head and water power. Only average flow is used. Min and max are recorded and not calculated.</p>' +
+    recoHtml(rec, set) +
+    '<p class="note">Grey cells on the paper form are the measured values. Results use g = 9.81 for velocity head and water power. Only average flow is used. Min and max are recorded and not calculated. Target flow is the recommended test point, separate from the measured average.</p>' +
     cards;
 }
-function inputPI(i, key, label, value) {
+function inputPI(i, key, label, value, rec) {
   const id = 'pt' + i + '-' + key;
+  const pt = rec && rec.points && rec.points[i];
+  const note = key === 'flowAvg' && pt && pt.targetFlow !== '' && pt.targetFlow != null
+    ? '<p class="note" data-testid="target-' + i + '">Target ' + esc(pt.targetFlow) + ' m3/h' +
+      (pt.expectedHead !== '' && pt.expectedHead != null ? ' · about ' + esc(pt.expectedHead) + ' m head' : '') + '</p>'
+    : '';
   return '<div class="f"><label for="' + id + '">' + label + '</label><input class="in" id="' + id + '" data-pi="' + i + '" data-pk="' + key + '" value="' + esc(value) + '" inputmode="decimal" autocomplete="off"' +
-    (i === 0 && key === 'flowAvg' ? ' data-testid="flow-avg"' : '') + '></div>';
+    (i === 0 && key === 'flowAvg' ? ' data-testid="flow-avg"' : '') + '>' + note + '</div>';
 }
 function out(i, key, label) {
   return '<div>' + label + '<b data-calc="' + key + '-' + i + '"' + (i === 0 && key === 'water' ? ' data-testid="water-power"' : '') + '>—</b></div>';
@@ -944,7 +1070,35 @@ function wireTest(rec, sets) {
     queueSave('records', rec);
     const spec = $('#spec');
     if (spec) spec.textContent = specBlurb(sets.find(s => s.id === rec.pumpSetId));
-    if (rec.type === 'perf') refreshCalcs(rec, sets);
+    if (rec.type === 'perf') { refreshCalcs(rec, sets); drawReco(rec, sets); }
+  };
+  const ratedEl = $('#ratedFlow');
+  if (ratedEl) ratedEl.oninput = () => {
+    rec.ratedFlow = ratedEl.value;
+    queueSave('records', rec);
+    drawReco(rec, sets);
+  };
+  app.querySelectorAll('[data-pct]').forEach(el => el.oninput = () => {
+    rec.flowPercents = [...app.querySelectorAll('[data-pct]')].map(x => x.value.trim());
+    queueSave('records', rec);
+    drawReco(rec, sets);
+  });
+  const use = $('#usePoints');
+  if (use) use.onclick = async () => {
+    const set = sets.find(s => s.id === rec.pumpSetId);
+    if (ratedEl) rec.ratedFlow = ratedEl.value.trim();
+    rec.flowPercents = [...app.querySelectorAll('[data-pct]')].map(x => x.value.trim());
+    const result = recommendationFor(rec, set);
+    result.flows.forEach((f, i) => {
+      if (!rec.points[i]) return;
+      rec.points[i].targetFlow = f.flow;
+      rec.points[i].expectedHead = f.head == null ? '' : f.head;
+      rec.points[i].expectedEff = f.eff == null ? '' : f.eff;
+      rec.points[i].targetPercent = f.nominal != null ? f.nominal : f.percent;
+    });
+    queueSave('records', rec);
+    await flush();
+    route(true);
   };
   app.querySelectorAll('[data-pi]').forEach(el => el.oninput = () => {
     rec.points[+el.dataset.pi][el.dataset.pk] = el.value;
@@ -1007,7 +1161,759 @@ function wireTest(rec, sets) {
   };
 }
 
+
+/* ---------- Nameplate photos, media queue, pump curve ---------- */
+const blobUrls = new Map();
+function clearUrls() {
+  blobUrls.forEach(u => { if (String(u).indexOf('blob:') === 0) URL.revokeObjectURL(u); });
+  blobUrls.clear();
+}
+function blobUrl(id, blob) {
+  if (!blob) return '';
+  if (blobUrls.has(id)) return blobUrls.get(id);
+  const u = URL.createObjectURL(blob);
+  blobUrls.set(id, u);
+  return u;
+}
+function blank(v) { return v === null || v === undefined || String(v).trim() === ''; }
+function mediaPath(projectId, recordId, fileName) {
+  const clean = s => String(s || '').replace(/[#[\]\s/]/g, '_');
+  return 'pm/tests/' + clean(projectId) + '/' + clean(recordId) + '/' + fileName;
+}
+const KIND_LABEL = {
+  photo: 'Photo', video: 'Video', curve: 'Pump curve',
+  'nameplate-pump': 'Pump nameplate', 'nameplate-motor': 'Motor nameplate'
+};
+const PLATE_FIELDS = {
+  pump: [
+    ['pumpBrand', 'pump', 'make', 'Make'],
+    ['pumpModel', 'pump', 'model', 'Model'],
+    ['pumpFlow', 'pump', 'capacity', 'Capacity (m3/h)'],
+    ['pumpHead', 'pump', 'head', 'Head (m)']
+  ],
+  motor: [
+    ['motorBrand', 'motor', 'make', 'Make'],
+    ['motorModel', 'motor', 'model', 'Model'],
+    ['power', 'motor', 'kW', 'Power (kW)'],
+    ['ratedA', 'motor', 'maxAmp', 'Max amps'],
+    ['motorEff', 'motor', 'eff', 'Efficiency (%)']
+  ]
+};
+const PLATE_EXTRA = [['rpm', 'Speed'], ['pole', 'Poles'], ['ratedV', 'Voltage']];
+
+function shrink(fileOrBlob, edge, q) {
+  const url = URL.createObjectURL(fileOrBlob);
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const nw = img.naturalWidth || edge, nh = img.naturalHeight || edge;
+      const scale = Math.min(1, edge / Math.max(nw, nh));
+      const w = Math.max(1, Math.round(nw * scale));
+      const h = Math.max(1, Math.round(nh * scale));
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      c.getContext('2d').drawImage(img, 0, 0, w, h);
+      c.toBlob(blob => {
+        URL.revokeObjectURL(url);
+        if (!blob) reject(new Error('Could not compress that photo'));
+        else resolve({ blob: blob, w: w, h: h });
+      }, 'image/jpeg', q);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that photo')); };
+    img.src = url;
+  });
+}
+function toB64(blob) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(',')[1] || '');
+    r.onerror = () => rej(r.error || new Error('Could not read the photo'));
+    r.readAsDataURL(blob);
+  });
+}
+async function shrinkForPlate(file) {
+  const max = 3 * 1024 * 1024;
+  let edge = 1600, q = 0.85;
+  let blob = (await shrink(file, edge, q)).blob;
+  let b64 = await toB64(blob);
+  while (b64.length > max && edge > 700) {
+    edge = Math.round(edge * 0.75);
+    q = Math.max(0.55, q - 0.08);
+    blob = (await shrink(blob, edge, q)).blob;
+    b64 = await toB64(blob);
+  }
+  if (b64.length > max) throw new Error('That photo is still too large. Move closer and try again.');
+  return { blob: blob, b64: b64 };
+}
+function videoDuration(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    const done = (err, n) => { URL.revokeObjectURL(url); err ? reject(err) : resolve(n); };
+    v.preload = 'metadata';
+    v.onerror = () => done(new Error('Could not read this video. Try another clip.'));
+    v.onloadedmetadata = () => {
+      if (Number.isFinite(v.duration)) { done(null, v.duration); return; }
+      v.ontimeupdate = () => { v.ontimeupdate = null; done(null, v.duration); };
+      try { v.currentTime = 1e10; } catch (e) { done(null, NaN); }
+    };
+    v.src = url;
+  });
+}
+function aiMessage(e, what) {
+  const reader = what === 'curve' ? 'curve reader' : 'AI reader';
+  const c = String((e && e.code) || '').replace(/^functions\//, '');
+  if (!online || c === 'unavailable' || c === 'deadline-exceeded' || c === 'OFFLINE') {
+    return 'Could not reach the ' + reader + '. The file stays on this phone. Try again when you have signal.';
+  }
+  if (c === 'not-found' || c === 'unimplemented') return 'The ' + reader + ' is not available right now. Fill in the details by hand.';
+  if (c === 'resource-exhausted') return 'The ' + reader + ' is busy. Try again in a minute.';
+  if (c === 'permission-denied' || c === 'unauthenticated') return 'Your account is not allowed to use the ' + reader + '.';
+  if (c === 'invalid-argument') return (e && e.message) || 'Those photos could not be sent. Use 1 to 3 smaller JPEG photos.';
+  if (c === 'failed-precondition') return (e && e.message) || 'The reader declined this photo. Fill in the details by hand.';
+  if (c === 'internal') return 'The ' + reader + ' failed. Try again, or fill in the details by hand.';
+  return (e && e.message) || 'The ' + reader + ' could not read this.';
+}
+
+function fileStatusText(f) {
+  if (!f) return 'Saved';
+  if (f.status === 'uploading') return 'Uploading ' + (f.progress || 0) + '%';
+  if (f.status === 'done') return 'Saved';
+  if (f.status === 'error') return 'Upload failed. Tap Retry.';
+  if (f.status === 'delete') return 'Deleting…';
+  return 'Waiting to upload';
+}
+function paintFile(f) {
+  const el = document.querySelector('[data-file-status="' + f.id + '"]');
+  if (el) el.textContent = fileStatusText(f);
+}
+async function resetStuckUploads() {
+  for (const f of await all('files')) {
+    if (f && f.status === 'uploading') { f.status = 'queued'; f.progress = 0; await put('files', f); }
+  }
+}
+async function uploadFiles() {
+  for (const f of await all('files')) {
+    if (!f || f.status === 'done') continue;
+    if (f.status === 'delete') {
+      try {
+        if (f.path) await cloud.removeFile(f.path);
+        await del('files', f.id);
+      } catch (e) {
+        f.error = e.message || 'Delete failed';
+        syncErr = f.error;
+        await put('files', f);
+      }
+      continue;
+    }
+    const owner = f.ownerStore ? await get(f.ownerStore, f.ownerId) : null;
+    if (!owner || owner.deleted) {
+      await del('files', f.id);
+      continue;
+    }
+    if (!f.blob) {
+      f.status = 'error';
+      f.error = 'The file is missing on this phone';
+      await put('files', f);
+      paintFile(f);
+      continue;
+    }
+    f.status = 'uploading';
+    f.progress = 0;
+    await put('files', f);
+    paintFile(f);
+    try {
+      await cloud.upload(f.path, f.blob, f.type, p => { f.progress = p; paintFile(f); });
+      const now = await get('files', f.id);
+      if (!now || now.status === 'delete') {
+        await cloud.removeFile(f.path).catch(() => {});
+        await del('files', f.id);
+        continue;
+      }
+      now.status = 'done';
+      now.progress = 100;
+      now.error = '';
+      await put('files', now);
+      paintFile(now);
+    } catch (e) {
+      const now = await get('files', f.id);
+      if (!now) continue;
+      now.status = 'error';
+      now.error = e.message || 'Upload failed';
+      syncErr = now.error;
+      await put('files', now);
+      paintFile(now);
+    }
+  }
+}
+
+async function addOwnerFile(store, owner, file, caption) {
+  const isVideo = /^video\//.test(file.type) || /\.(mp4|mov|webm|m4v|3gp)$/i.test(file.name);
+  let blob, type, ext;
+  if (isVideo) {
+    const sizeProblem = C.videoProblem(file.size, null);
+    if (sizeProblem) throw new Error(sizeProblem);
+    let dur;
+    try { dur = await videoDuration(file); }
+    catch (e) { throw new Error(e.message || 'Could not read this video. Record a shorter clip and try again.'); }
+    if (!Number.isFinite(dur)) throw new Error('Could not read the length of this video. Record a shorter clip and try again.');
+    const long = C.videoProblem(file.size, dur);
+    if (long) throw new Error(long);
+    blob = file;
+    type = file.type || 'video/mp4';
+    ext = type.indexOf('webm') >= 0 ? '.webm' : (type.indexOf('quicktime') >= 0 ? '.mov' : '.mp4');
+  } else if (/^image\//.test(file.type) || /\.(png|jpe?g|gif|webp|heic)$/i.test(file.name)) {
+    blob = (await shrink(file, 1920, 0.82)).blob;
+    type = 'image/jpeg';
+    ext = '.jpg';
+  } else throw new Error('Choose a photo or a video.');
+  const id = uid();
+  const path = mediaPath(owner.projectId, owner.id, id + ext);
+  owner.media = owner.media || {};
+  owner.media[id] = {
+    id: id, path: path, type: type, caption: caption || '', size: blob.size,
+    takenAt: file.lastModified || Date.now(), uploadedBy: (me && me.email) || '',
+    kind: isVideo ? 'video' : 'photo'
+  };
+  await put('files', {
+    id: id, ownerStore: store, ownerId: owner.id, blob: blob, path: path, type: type,
+    status: 'queued', progress: 0, caption: caption || ''
+  });
+  owner.updatedAt = Date.now();
+  owner.updatedBy = (me && me.email) || '';
+  await put(store, owner);
+  scheduleSync(0);
+  return owner;
+}
+async function deleteMedia(store, owner, id) {
+  const m = owner.media && owner.media[id];
+  if (!m) return;
+  const word = String(m.type || '').indexOf('video/') === 0 ? 'video' : (m.kind === 'curve' ? 'curve file' : 'photo');
+  if (!confirm('Delete this ' + word + '?')) return;
+  delete owner.media[id];
+  if (owner.curveSource && owner.curveSource.mediaId === id) delete owner.curveSource;
+  owner.updatedAt = Date.now();
+  await put(store, owner);
+  const f = await get('files', id);
+  const u = blobUrls.get(id);
+  if (u) { URL.revokeObjectURL(u); blobUrls.delete(id); }
+  if (f && f.status === 'done') {
+    f.status = 'delete';
+    delete f.blob;
+    await put('files', f);
+  } else if (f) await del('files', id);
+  else if (m.path) await put('files', { id: id, ownerStore: store, ownerId: owner.id, path: m.path, type: m.type, status: 'delete' });
+  scheduleSync(0);
+  await route(true);
+}
+async function viewMedia(store, owner, id) {
+  const m = owner.media && owner.media[id];
+  if (!m) return;
+  const f = await get('files', id);
+  let url = f && f.blob ? blobUrl(id, f.blob) : '';
+  if (!url && online && m.path) {
+    try {
+      const blob = await cloud.download(m.path);
+      if (blob) url = blobUrl(id, blob);
+    } catch (e) { url = ''; }
+  }
+  const o = document.createElement('div');
+  o.className = 'overlay';
+  const visual = String(m.type || '').indexOf('video/') === 0
+    ? '<video src="' + esc(url) + '" controls playsinline data-testid="video-player"></video>'
+    : '<img src="' + esc(url) + '" alt="' + esc(m.caption || 'Photo') + '" data-testid="photo-viewer">';
+  o.innerHTML = '<div class="cap">' + esc(m.caption || KIND_LABEL[m.kind] || 'Media') + '</div><div class="pic">' +
+    (url ? visual : '<p class="note">This file is not on this phone yet. Open it again when you have signal.</p>') +
+    '</div><div class="acts"><button class="btn danger" id="vdel">Delete</button><button class="btn" id="vclose">Close</button></div>';
+  document.body.append(o);
+  $('#vclose', o).onclick = () => o.remove();
+  $('#vdel', o).onclick = async () => { o.remove(); await deleteMedia(store, owner, id); };
+}
+function mediaCard(owner, fileMap) {
+  const items = Object.values(owner.media || {}).filter(Boolean).sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0));
+  const rows = items.map(m => {
+    const f = fileMap[m.id];
+    const url = f && f.blob && String(m.type || '').indexOf('image/') === 0 ? blobUrl(m.id, f.blob) : '';
+    const preview = url
+      ? '<img src="' + esc(url) + '" alt="" style="width:100%;height:120px;object-fit:cover;display:block">'
+      : '<div class="note" style="height:72px;display:flex;align-items:center;justify-content:center">' + esc(KIND_LABEL[m.kind] || 'File') + '</div>';
+    return '<div class="card" data-testid="media-item" style="padding:10px"><button type="button" data-view-media="' + esc(m.id) + '" aria-label="View ' + esc(m.caption || 'media') + '" style="width:100%;padding:0;border:0;background:#000;border-radius:8px;overflow:hidden">' +
+      preview + '</button><div class="mcap" style="margin-top:6px">' + esc(m.caption || KIND_LABEL[m.kind] || 'Media') + '</div>' +
+      '<div class="mstat" data-file-status="' + esc(m.id) + '">' + esc(fileStatusText(f)) + '</div>' +
+      (f && f.status === 'uploading' ? '<div class="mprog"><span style="width:' + (f.progress || 0) + '%"></span></div>' : '') +
+      '<div class="rowbtns">' +
+      (f && f.status === 'error' ? '<button type="button" class="btn ghost" data-retry="' + esc(m.id) + '">Retry</button>' : '') +
+      '<button type="button" class="btn ghost" data-del-media="' + esc(m.id) + '">Delete</button></div></div>';
+  }).join('');
+  return '<div class="card" id="mediaCard" data-testid="media-section"><h2>Media</h2>' +
+    '<div class="f"><label for="mediaCap">Caption (optional)</label><input class="in" id="mediaCap" data-testid="media-caption" autocomplete="off"></div>' +
+    '<div class="pick">' +
+    '<label>Take photo<input type="file" accept="image/*" capture="environment" data-media="photo" data-testid="media-photo"></label>' +
+    '<label>Record video<input type="file" accept="video/*" capture="environment" data-media="video" data-testid="media-video"></label>' +
+    '<label>Gallery<input type="file" accept="image/*,video/*" multiple data-media="gallery" data-testid="media-gallery"></label>' +
+    '</div>' +
+    (rows || '<p class="note" style="margin-top:8px">No photos or videos yet.</p>') +
+    '</div>';
+}
+function wireMedia(store, owner) {
+  app.querySelectorAll('[data-media]').forEach(input => {
+    input.onchange = async () => {
+      const files = [...input.files];
+      input.value = '';
+      const caption = ($('#mediaCap') && $('#mediaCap').value.trim()) || '';
+      await flush();
+      let failed = '';
+      for (const file of files) {
+        try { await addOwnerFile(store, owner, file, caption); }
+        catch (e) { failed = e.message || 'Could not add that file'; }
+      }
+      await route(true);
+      if (failed) toast(failed);
+    };
+  });
+  app.querySelectorAll('[data-view-media]').forEach(b => b.onclick = () => viewMedia(store, owner, b.dataset.viewMedia));
+  app.querySelectorAll('[data-del-media]').forEach(b => b.onclick = () => deleteMedia(store, owner, b.dataset.delMedia));
+  app.querySelectorAll('[data-retry]').forEach(b => b.onclick = async () => {
+    const f = await get('files', b.dataset.retry);
+    if (!f) return;
+    f.status = 'queued';
+    f.error = '';
+    await put('files', f);
+    scheduleSync(0);
+    await route(true);
+  });
+}
+async function mediaForPdf(rec) {
+  const list = Object.values(rec.media || {}).filter(m => m && m.kind !== 'curve');
+  list.sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0));
+  const out = [];
+  for (const m of list) {
+    const item = { caption: m.caption, type: m.type, takenAt: m.takenAt, kind: m.kind };
+    if (String(m.type || '').indexOf('image/') === 0) {
+      const f = await get('files', m.id);
+      if (f && f.blob) {
+        try {
+          const small = await shrink(f.blob, 1200, 0.72);
+          item.dataUrl = await new Promise((res, rej) => {
+            const r = new FileReader();
+            r.onload = () => res(r.result);
+            r.onerror = () => rej(r.error);
+            r.readAsDataURL(small.blob);
+          });
+        } catch (e) { /* leave the caption off the grid if the image will not encode */ }
+      }
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+function scanCount(owner, kind) {
+  return Object.values(owner.media || {}).filter(m => m && m.kind === 'nameplate-' + kind && m.scan).length;
+}
+function scanBar(kind, owner) {
+  const n = scanCount(owner, kind);
+  return '<label class="btn">Scan nameplate<input type="file" accept="image/*" capture="environment" data-scan="' + kind + '" data-testid="scan-' + kind + '"></label>' +
+    '<label class="btn ghost">From gallery<input type="file" accept="image/*" multiple data-scan="' + kind + '" data-gallery="1" data-testid="scan-' + kind + '-gallery"></label>' +
+    (n ? '<button type="button" class="btn ghost" data-reread="' + kind + '" data-testid="read-again-' + kind + '">Read again</button>' : '') +
+    '<p class="note" style="margin:8px 0 12px">1 to 3 photos. Nothing is written into the form until you tap Apply.' +
+    (n ? ' ' + n + ' scan photo' + (n === 1 ? '' : 's') + ' saved on this pump set.' : '') + '</p>';
+}
+function plateValue(set, group, field) {
+  return (set[group] && set[group][field] != null) ? set[group][field] : '';
+}
+async function onScanPicked(set, input) {
+  const kind = input.dataset.scan;
+  const picked = [...input.files];
+  input.value = '';
+  if (!picked.length) return;
+  const files = picked.slice(0, 3);
+  if (picked.length > 3) toast('Only 3 photos are sent. The first 3 were kept.');
+  await flush();
+  let n = 0;
+  for (const file of files) {
+    try {
+      const shrunk = await shrinkForPlate(file);
+      const id = uid();
+      const path = mediaPath(set.projectId, set.id, id + '.jpg');
+      set.media = set.media || {};
+      set.media[id] = {
+        id: id, path: path, type: 'image/jpeg',
+        caption: (kind === 'pump' ? 'Pump' : 'Motor') + ' nameplate',
+        size: shrunk.blob.size, takenAt: Date.now(), uploadedBy: (me && me.email) || '',
+        kind: 'nameplate-' + kind, scan: true
+      };
+      await put('files', {
+        id: id, ownerStore: 'pumpSets', ownerId: set.id, blob: shrunk.blob, path: path,
+        type: 'image/jpeg', status: 'queued', progress: 0, caption: set.media[id].caption
+      });
+      n++;
+    } catch (e) { toast(e.message || 'Could not read that photo'); }
+  }
+  if (!n) return;
+  set.updatedAt = Date.now();
+  set.updatedBy = (me && me.email) || '';
+  await put('pumpSets', set);
+  scheduleSync(0);
+  await route(true);
+  if (!online) {
+    toast('Photo saved. Tap Read again when you have signal.');
+    return;
+  }
+  await readNameplate(cur.set, kind);
+}
+async function readNameplate(set, kind) {
+  if (!set || !PLATE_FIELDS[kind]) return;
+  const scans = Object.values(set.media || {}).filter(m => m && m.kind === 'nameplate-' + kind && m.scan)
+    .sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0)).slice(-3);
+  if (!scans.length) { toast('Take a nameplate photo first.'); return; }
+  if (!online) {
+    const o = sheet('<h3>No signal</h3><p class="note">The photo is saved on this phone. Tap Read again when you have signal.</p><button class="btn" id="aiX">Close</button>');
+    $('#aiX', o).onclick = () => o.remove();
+    return;
+  }
+  const o = sheet('<div class="spin"></div><h3 style="text-align:center">Reading the nameplate…</h3>');
+  const fail = m => {
+    if (!o.isConnected) return;
+    o.firstChild.innerHTML = '<h3>Could not read it</h3><p class="note">' + esc(m) + '</p><button class="btn" id="aiX">Close</button>';
+    $('#aiX', o).onclick = () => o.remove();
+  };
+  try {
+    const images = [];
+    let preview = '';
+    for (const m of scans) {
+      let blob = null;
+      const f = await get('files', m.id);
+      if (f && f.blob) blob = f.blob;
+      else if (m.path) { try { blob = await cloud.download(m.path); } catch (e) { blob = null; } }
+      if (!blob) throw Object.assign(new Error('That photo is not on this phone yet.'), { code: 'unavailable' });
+      const shrunk = await shrinkForPlate(blob);
+      images.push(shrunk.b64);
+      if (preview) URL.revokeObjectURL(preview);
+      preview = URL.createObjectURL(shrunk.blob);
+    }
+    const data = await cloud.call('readNameplate', { kind: kind, images: images }) || {};
+    if (!o.isConnected) { URL.revokeObjectURL(preview); return; }
+    const fields = PLATE_FIELDS[kind];
+    const extras = kind === 'motor' ? PLATE_EXTRA.filter(([k]) => !blank(data[k])).map(([k, label]) => label + ' ' + data[k]) : [];
+    o.firstChild.innerHTML = '<h3>Check against the photo</h3>' +
+      '<img class="aipic" data-testid="ai-photo" src="' + preview + '" alt="Nameplate photo">' +
+      '<p class="note">Correct anything that does not match the plate, then apply. A blank reading leaves that box as it is.</p>' +
+      '<div class="grid" style="margin-bottom:12px">' + fields.map(([src, group, field, label]) => {
+        const existing = String(plateValue(set, group, field) || '');
+        const ai = data[src];
+        const show = blank(ai) ? existing : ai;
+        const replaces = !blank(ai) && existing && String(ai) !== existing ? '<div class="aiwas">Replaces ' + esc(existing) + '</div>' : '';
+        return '<div class="f"><label for="ai-' + src + '">' + esc(label) + '</label><input class="in" id="ai-' + src + '" data-testid="ai-' + src + '" data-src="' + src + '" data-group="' + group + '" data-field="' + field + '" value="' + esc(show) + '" autocomplete="off">' + replaces + '</div>';
+      }).join('') + '</div>' +
+      (extras.length ? '<p class="note" data-testid="ai-extra" style="margin-bottom:8px">On the plate, not on this form: ' + esc(extras.join(' · ')) + '</p>' : '') +
+      (data.notes ? '<p class="note" data-testid="ai-notes" style="margin-bottom:12px">' + esc(data.notes) + '</p>' : '') +
+      '<button class="btn primary" id="aiApply" data-testid="ai-apply">Apply</button>' +
+      '<button class="btn ghost" id="aiX">Cancel</button>';
+    $('#aiX', o).onclick = () => { URL.revokeObjectURL(preview); o.remove(); };
+    $('#aiApply', o).onclick = async () => {
+      o.querySelectorAll('[data-src]').forEach(el => {
+        const existing = String(plateValue(set, el.dataset.group, el.dataset.field) || '');
+        const typed = el.value.trim();
+        if (blank(data[el.dataset.src])) { if (typed !== existing) set[el.dataset.group][el.dataset.field] = typed; }
+        else set[el.dataset.group][el.dataset.field] = typed;
+      });
+      set.updatedAt = Date.now();
+      await put('pumpSets', set);
+      scheduleSync();
+      URL.revokeObjectURL(preview);
+      o.remove();
+      await route(true);
+    };
+  } catch (e) {
+    console.warn(e);
+    fail(aiMessage(e));
+  }
+}
+function wireScan(set) {
+  app.querySelectorAll('[data-scan]').forEach(input => { input.onchange = () => onScanPicked(set, input); });
+  app.querySelectorAll('[data-reread]').forEach(btn => { btn.onclick = () => readNameplate(cur.set || set, btn.dataset.reread); });
+}
+
+function curveSvg(points) {
+  const pts = C.curvePoints(points);
+  if (pts.length < 2) return '<p class="note">At least two points are needed to draw the curve.</p>';
+  const w = 320, h = 200, L = 36, T = 14, R = 10, B = 28;
+  const qs = pts.map(p => p.flow), hs = pts.map(p => p.head);
+  let minQ = Math.min.apply(null, qs), maxQ = Math.max.apply(null, qs);
+  let minH = Math.min(0, Math.min.apply(null, hs)), maxH = Math.max.apply(null, hs);
+  if (maxQ - minQ < 1e-6) maxQ = minQ + 1;
+  if (maxH - minH < 1e-6) maxH = minH + 1;
+  minQ -= (maxQ - minQ) * 0.05;
+  maxH += (maxH - minH) * 0.08;
+  const iw = w - L - R, ih = h - T - B;
+  const X = q => L + (q - minQ) / (maxQ - minQ) * iw;
+  const Y = hv => T + ih - (hv - minH) / (maxH - minH) * ih;
+  const line = pts.map(p => X(p.flow).toFixed(1) + ',' + Y(p.head).toFixed(1)).join(' ');
+  let eff = '';
+  if (pts.some(p => p.eff !== null)) {
+    const Ye = e => T + ih - (Math.max(0, Math.min(100, e)) / 100) * ih;
+    const el = pts.filter(p => p.eff !== null).map(p => X(p.flow).toFixed(1) + ',' + Ye(p.eff).toFixed(1)).join(' ');
+    eff = '<polyline points="' + el + '" fill="none" stroke="#4cd28a" stroke-width="2"/>';
+  }
+  return '<svg viewBox="0 0 ' + w + ' ' + h + '" class="chart" data-testid="curve-chart" role="img" aria-label="Pump curve chart">' +
+    '<line x1="' + L + '" y1="' + T + '" x2="' + L + '" y2="' + (T + ih) + '" stroke="#3a4a6b"/>' +
+    '<line x1="' + L + '" y1="' + (T + ih) + '" x2="' + (L + iw) + '" y2="' + (T + ih) + '" stroke="#3a4a6b"/>' +
+    '<polyline points="' + line + '" fill="none" stroke="#5aa2ff" stroke-width="2.5"/>' + eff +
+    '<text x="' + (L + iw / 2) + '" y="' + (h - 6) + '" fill="#a9b3c6" font-size="11" text-anchor="middle">Flow m3/h</text>' +
+    '<text x="2" y="' + (T + 10) + '" fill="#5aa2ff" font-size="11">Head</text>' +
+    (eff ? '<text x="' + (w - 36) + '" y="' + (T + 10) + '" fill="#4cd28a" font-size="11">Eff</text>' : '') +
+    '</svg>';
+}
+function activeCurveSource(set) {
+  if (set.curveSource && set.curveSource.storagePath) return set.curveSource;
+  const curves = Object.values(set.media || {}).filter(m => m && m.kind === 'curve').sort((a, b) => (b.takenAt || 0) - (a.takenAt || 0));
+  if (curves[0]) return { source: 'upload', storagePath: curves[0].path, name: curves[0].name || curves[0].caption || 'Curve', type: curves[0].type, mediaId: curves[0].id };
+  if (set.curve && set.curve.storagePath) return { source: set.curve.source || 'project', storagePath: set.curve.storagePath, name: set.curve.name || '', type: set.curve.fileType || '', mediaId: '' };
+  return null;
+}
+function isCurveDoc(d) {
+  if (!d || !d.storagePath) return false;
+  const t = String(d.type || '').toLowerCase();
+  const n = String(d.name || '').toLowerCase();
+  return t === 'application/pdf' || t.indexOf('image/') === 0 || /\.(pdf|png|jpe?g|webp|gif)$/.test(n);
+}
+function curveCard(s) {
+  const src = activeCurveSource(s);
+  const saved = s.curve;
+  return '<div class="card" id="curveCard"><h2>Pump curve</h2>' +
+    '<p class="note">Import a PDF or photo from this project in Project Management, or upload one. Check the points, then apply. The curve reader needs signal.</p>' +
+    '<button class="btn" type="button" id="importCurve" data-testid="curve-import">Import from project</button>' +
+    '<label class="btn ghost">Upload curve<input type="file" accept="application/pdf,image/*" id="curveFile" data-testid="curve-upload"></label>' +
+    (src ? '<p class="note" data-testid="curve-file">Attached: ' + esc(src.name || src.storagePath) + '</p>' : '') +
+    (saved && saved.points && saved.points.length ? '<p class="note" data-testid="curve-saved">Saved curve: ' + saved.points.length + ' points, rated ' + esc(saved.ratedFlow) + ' m3/h at ' + esc(saved.ratedHead) + ' m.</p>' : '') +
+    '<button class="btn primary" type="button" id="readCurve" data-testid="curve-read">Read curve</button></div>';
+}
+function pointEditor(points) {
+  const rows = (points && points.length ? points : [{ flow: '', head: '', eff: '', powerKw: '' }]);
+  return rows.map((p, i) => '<div class="grid" data-cpoint="' + i + '" style="margin-bottom:8px">' +
+    '<div class="f"><label>Flow</label><input class="in" data-cf="flow" value="' + esc(p.flow ?? '') + '" inputmode="decimal"></div>' +
+    '<div class="f"><label>Head</label><input class="in" data-cf="head" value="' + esc(p.head ?? '') + '" inputmode="decimal"></div>' +
+    '<div class="f"><label>Eff %</label><input class="in" data-cf="eff" value="' + esc(p.eff ?? '') + '" inputmode="decimal"></div>' +
+    '<div class="f"><label>kW</label><input class="in" data-cf="powerKw" value="' + esc(p.powerKw ?? '') + '" inputmode="decimal"></div></div>').join('');
+}
+function readPointInputs(root) {
+  return [...root.querySelectorAll('[data-cpoint]')].map(row => {
+    const g = name => { const el = row.querySelector('[data-cf="' + name + '"]'); return el ? el.value : ''; };
+    const flow = C.num(g('flow'));
+    const head = C.num(g('head'));
+    if (flow === null || head === null) return null;
+    return { flow: flow, head: head, eff: C.num(g('eff')), powerKw: C.num(g('powerKw')) };
+  }).filter(Boolean).sort((a, b) => a.flow - b.flow);
+}
+function showCurveReview(o, set, src, data) {
+  data = data || {};
+  const points = Array.isArray(data.curve) ? data.curve : [];
+  const field = (id, label, value) => '<div class="f"><label for="' + id + '">' + label + '</label><input class="in" id="' + id + '" value="' + esc(blank(value) ? '' : value) + '" autocomplete="off"></div>';
+  const draw = () => { const box = $('#curveSvg', o); if (box) box.innerHTML = curveSvg(readPointInputs(o).length ? readPointInputs(o) : points); };
+  o.firstChild.innerHTML = '<h3>Check the curve</h3><div id="curveSvg">' + curveSvg(points) + '</div>' +
+    '<p class="note">Correct any point that does not match the sheet, then apply. Nothing is saved until then.</p>' +
+    (data.notes ? '<p class="note" data-testid="curve-notes" style="margin-bottom:8px">' + esc(data.notes) + '</p>' : '') +
+    '<div class="grid">' +
+    field('cModel', 'Model on the curve', data.pumpModel) + field('cFlow', 'Rated flow (m3/h)', data.ratedFlow) +
+    field('cHead', 'Rated head (m)', data.ratedHead) + field('cRpm', 'Speed (rpm)', data.speedRpm) +
+    field('cMin', 'Min flow', data.minFlow) + field('cMax', 'Max flow', data.maxFlow) +
+    '</div><label class="note" for="cNotes">Notes</label><textarea class="in" id="cNotes">' + esc(data.notes || '') + '</textarea>' +
+    '<div id="curvePts" style="margin-top:10px">' + pointEditor(points) + '</div>' +
+    '<button class="btn ghost" type="button" id="addPt">Add point</button>' +
+    '<button class="btn primary" type="button" id="curveApply" data-testid="curve-apply">Apply</button>' +
+    '<button class="btn ghost" type="button" id="curveX">Cancel</button>';
+  const refresh = () => { const box = $('#curveSvg', o); if (box) box.innerHTML = curveSvg(readPointInputs(o)); };
+  o.addEventListener('input', e => { if (e.target && e.target.dataset && e.target.dataset.cf) refresh(); });
+  $('#addPt', o).onclick = () => {
+    const box = $('#curvePts', o);
+    const i = box.querySelectorAll('[data-cpoint]').length;
+    box.insertAdjacentHTML('beforeend', pointEditor([{}]).replace('data-cpoint="0"', 'data-cpoint="' + i + '"'));
+  };
+  $('#curveX', o).onclick = () => o.remove();
+  $('#curveApply', o).onclick = async () => {
+    const numOrNull = id => C.num($('#' + id, o).value);
+    set.curve = {
+      source: src.source || 'upload',
+      storagePath: src.storagePath,
+      name: src.name || '',
+      fileType: src.type || '',
+      pumpModel: $('#cModel', o).value.trim(),
+      ratedFlow: numOrNull('cFlow'),
+      ratedHead: numOrNull('cHead'),
+      speedRpm: numOrNull('cRpm'),
+      minFlow: numOrNull('cMin'),
+      maxFlow: numOrNull('cMax'),
+      notes: $('#cNotes', o).value.trim(),
+      points: readPointInputs(o),
+      readAt: Date.now()
+    };
+    set.updatedAt = Date.now();
+    await put('pumpSets', set);
+    scheduleSync();
+    o.remove();
+    await route(true);
+  };
+  draw();
+}
+async function readCurve(set) {
+  set = set || cur.set;
+  if (!set) return;
+  const src = activeCurveSource(set);
+  if (!src || !src.storagePath) { toast('Add a curve file first.'); return; }
+  if (!online) {
+    const o = sheet('<h3>No signal</h3><p class="note">The curve file stays on this phone. Tap Read curve when you have signal.</p><button class="btn" id="cX">Close</button>');
+    $('#cX', o).onclick = () => o.remove();
+    return;
+  }
+  const o = sheet('<div class="spin"></div><h3 style="text-align:center">Reading the curve…</h3>');
+  const fail = m => {
+    if (!o.isConnected) return;
+    o.firstChild.innerHTML = '<h3>Could not read the curve</h3><p class="note">' + esc(m) + '</p><button class="btn" id="cX">Close</button>';
+    $('#cX', o).onclick = () => o.remove();
+  };
+  try {
+    const payload = { hints: {} };
+    const model = set.pump && set.pump.model;
+    const rated = C.num(set.pump && set.pump.capacity);
+    if (model) payload.hints.pumpModel = model;
+    if (rated != null) payload.hints.ratedFlow = rated;
+    const imageType = /^image\//.test(src.type || '') || /\.jpe?g$/i.test(src.storagePath || '');
+    if (imageType && src.mediaId) {
+      const f = await get('files', src.mediaId);
+      if (f && f.blob) payload.images = [(await shrinkForPlate(f.blob)).b64];
+    }
+    if (!payload.images) {
+      if (src.mediaId) {
+        const f = await get('files', src.mediaId);
+        if (f && f.status !== 'done') return fail('This file is still waiting to upload. Read the curve once it has synced.');
+      }
+      payload.storagePath = src.storagePath;
+    }
+    const data = await cloud.call('readPumpCurve', payload);
+    if (!o.isConnected) return;
+    showCurveReview(o, set, src, data || {});
+  } catch (e) {
+    console.warn(e);
+    fail(aiMessage(e, 'curve'));
+  }
+}
+async function importCurve(set) {
+  const docs = (await by('documents', 'projectId', set.projectId)).filter(isCurveDoc);
+  docs.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  const o = sheet('<h3>Project documents</h3><p class="note" style="margin-bottom:10px">PDFs and images already stored for this project in Project Management.</p>' +
+    (docs.length ? docs.map(d => '<button type="button" class="btn" data-doc="' + esc(d.id) + '" data-testid="doc-pick">' + esc(d.name || d.storagePath) + '</button>').join('') : '<p class="note">No PDF or image documents on this project yet.</p>') +
+    '<button class="btn ghost" id="docX">Cancel</button>');
+  $('#docX', o).onclick = () => o.remove();
+  o.querySelectorAll('[data-doc]').forEach(b => b.onclick = async () => {
+    const doc = docs.find(d => d.id === b.dataset.doc);
+    o.remove();
+    if (!doc) return;
+    set.curveSource = {
+      source: 'project', storagePath: doc.storagePath, name: doc.name || '',
+      type: doc.type || (/\.pdf$/i.test(doc.name || '') ? 'application/pdf' : 'image/jpeg'), mediaId: ''
+    };
+    set.updatedAt = Date.now();
+    await put('pumpSets', set);
+    scheduleSync();
+    await route(true);
+    if (!online) { toast('Curve selected. Tap Read curve when you have signal.'); return; }
+    await readCurve(cur.set);
+  });
+}
+async function onCurveFile(set, file) {
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  const isImage = /^image\//.test(file.type) || /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+  if (!isPdf && !isImage) { toast('Use a PDF or a photo of the curve.'); return; }
+  if (isPdf && file.size > 20 * 1024 * 1024) { toast('This PDF is over 20 MB. Export a smaller copy of the curve.'); return; }
+  await flush();
+  let blob = file;
+  const type = isPdf ? 'application/pdf' : 'image/jpeg';
+  const ext = isPdf ? '.pdf' : '.jpg';
+  if (isImage) blob = (await shrink(file, 1920, 0.85)).blob;
+  const id = 'curve-' + uid();
+  const path = mediaPath(set.projectId, set.id, id + ext);
+  set.media = set.media || {};
+  set.media[id] = {
+    id: id, path: path, type: type, caption: 'Pump curve', size: blob.size, takenAt: Date.now(),
+    uploadedBy: (me && me.email) || '', kind: 'curve', name: file.name || (id + ext)
+  };
+  await put('files', { id: id, ownerStore: 'pumpSets', ownerId: set.id, blob: blob, path: path, type: type, status: 'queued', progress: 0, caption: 'Pump curve' });
+  set.curveSource = { source: 'upload', storagePath: path, name: file.name || 'Curve', type: type, mediaId: id };
+  set.updatedAt = Date.now();
+  await put('pumpSets', set);
+  scheduleSync(0);
+  await route(true);
+  if (!online) toast('Curve saved on this phone. It uploads when there is signal. Then tap Read curve.');
+}
+function wireCurve(set) {
+  const imp = $('#importCurve');
+  if (imp) imp.onclick = () => importCurve(set);
+  const file = $('#curveFile');
+  if (file) file.onchange = () => {
+    const f = file.files && file.files[0];
+    file.value = '';
+    if (f) onCurveFile(set, f).catch(e => toast(e.message || 'Could not add that curve'));
+  };
+  const read = $('#readCurve');
+  if (read) read.onclick = () => readCurve(cur.set || set);
+}
+
+function ratedOf(rec, set) {
+  if (rec && !blank(rec.ratedFlow) && C.num(rec.ratedFlow) !== null) return C.num(rec.ratedFlow);
+  const curve = set && set.curve;
+  if (curve && C.num(curve.ratedFlow) !== null) return C.num(curve.ratedFlow);
+  return C.num(set && set.pump && set.pump.capacity);
+}
+function percentsOf(rec) {
+  if (rec && Array.isArray(rec.flowPercents) && rec.flowPercents.length) return rec.flowPercents;
+  return C.DEFAULT_FLOW_PERCENTS.slice();
+}
+function recommendationFor(rec, set) {
+  const curve = (set && set.curve) || {};
+  return C.recommendFlows({
+    ratedFlow: ratedOf(rec, set),
+    percents: percentsOf(rec),
+    points: curve.points,
+    minFlow: curve.minFlow,
+    maxFlow: curve.maxFlow
+  });
+}
+function recoRowsHtml(result) {
+  if (!result.flows.length) return '<p class="note">Enter a rated flow, or read the pump curve on the pump set, to get five test points.</p>';
+  return result.flows.map((f, i) => {
+    const pct = f.nominal != null ? f.nominal : f.percent;
+    const bits = [f.flow + ' m3/h'];
+    if (f.head != null) bits.push('head about ' + f.head + ' m');
+    if (f.eff != null) bits.push('eff ' + f.eff + '%');
+    return '<div class="reco-row" data-testid="reco-' + i + '"><span>' + esc(pct + '%') + '</span><b>' + esc(bits.join(' · ')) + '</b></div>';
+  }).join('');
+}
+function drawReco(rec, sets) {
+  const box = $('#recoList');
+  if (!box) return;
+  const set = (sets || []).find(s => s.id === rec.pumpSetId);
+  const result = recommendationFor(rec, set);
+  const note = $('#recoSqueeze');
+  if (note) note.hidden = !result.squeezed;
+  box.innerHTML = recoRowsHtml(result);
+}
+function recoHtml(rec, set) {
+  const perc = percentsOf(rec);
+  const rated = ratedOf(rec, set);
+  const result = recommendationFor(rec, set);
+  return '<div class="card" id="reco" data-testid="reco"><h2>Test flowrates</h2>' +
+    '<p class="note">Five flows around the rated duty. 100% is always one of them. Expected head is read off the curve so you know roughly where to throttle.</p>' +
+    '<div class="f" style="margin:8px 0"><label for="ratedFlow">Rated flow (m3/h)</label>' +
+    '<input class="in" id="ratedFlow" data-testid="rated-flow" inputmode="decimal" value="' + esc(rated == null ? '' : rated) + '" autocomplete="off"></div>' +
+    '<div class="grid">' + perc.map((p, i) => '<div class="f"><label>Point ' + (i + 1) + ' %</label><input class="in" data-pct="' + i + '" data-testid="pct-' + i + '" inputmode="decimal" value="' + esc(p) + '" autocomplete="off"></div>').join('') + '</div>' +
+    '<p class="note" id="recoSqueeze"' + (result.squeezed ? '' : ' hidden') + '>Some percentages sat outside the curve, so the points are spread across it and still include the rated flow.</p>' +
+    '<div id="recoList">' + recoRowsHtml(result) + '</div>' +
+    '<button class="btn primary" type="button" id="usePoints" data-testid="use-points">Use these points</button></div>';
+}
+
 /* ---------- Boot ---------- */
+
 async function boot() {
   if (E2E && params.has('fresh')) {
     await new Promise(res => {
@@ -1017,19 +1923,24 @@ async function boot() {
   }
   await openDB();
   if (E2E) {
-    cloud = createMemoryCloud(SEED_PROJECTS);
+    cloud = createMemoryCloud(SEED_PROJECTS, SEED_DOCUMENTS);
     if (params.has('startOffline')) cloud.online = false;
     await replaceProjects(SEED_PROJECTS);
+    await replaceDocuments(SEED_DOCUMENTS);
     me = { uid: 'test-tech', email: 'tech@example.com', name: 'Test Technician', roles: ['engineer'], isAdmin: false };
     started = true;
     startSync();
     window.__iht = {
       setOnline(v) { cloud.setOnline(v); },
       flush: () => flush(),
+      stub(name, fn) { cloud.handlers[name] = fn; },
+      calls() { return cloud.calls; },
       snapshot: async () => ({
         projects: await all('projects'),
         pumpSets: await all('pumpSets'),
         records: await all('records'),
+        files: (await all('files')).map(f => ({ id: f.id, status: f.status, path: f.path, type: f.type, size: f.blob ? f.blob.size : 0, caption: f.caption || '' })),
+        cloudFiles: Object.keys(cloud.files || {}),
         online: online,
         syncErr: syncErr,
         pendingN: pendingN,
