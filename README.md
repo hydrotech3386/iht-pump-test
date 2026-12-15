@@ -12,7 +12,7 @@ Pump sets are entered once: pump make, model, capacity and head; motor make, mod
 
 **Scan nameplate** on the pump and on the motor sends 1 to 3 photos to the existing `readNameplate` Cloud Function (`asia-southeast1`). The reading sits next to the photo until **Apply**. Power factor is still typed. With no signal the photo stays on the pump set and **Read again** tries later.
 
-**Pump curve** is a project document or a PDF/photo uploaded on the pump set. **Read curve** calls `readPumpCurve` (same region, not deployed yet). Check the points, then apply. The performance form then offers five test flows around the rated duty, with the expected head from the curve.
+**Pump curve** is a project document or a PDF/photo uploaded on the pump set. **Read curve** calls `readPumpCurve` (same region, not deployed yet) and saves the curve. The pump set then shows five recommended test flows. The chart and every curve point stay behind **Show curve points**. The performance form shows the same five flows; the percentages and efficiency stay behind **Adjust**.
 
 Every pump set and every test has a **Media** section: a photo, a short video, or a file from the gallery, with an optional caption. Files wait on the phone and upload under `pm/tests/{projectId}/{recordId}/{file}` when there is signal. Each test PDF adds a Photos page. Videos are listed there by caption and time, not embedded.
 
