@@ -112,6 +112,124 @@ test('video limits reject a huge file and a long clip', () => {
   assert.match(calc.videoProblem(1000, 180), /shorter clip/);
 });
 
+function curveDoc(name, extra) {
+  return Object.assign({
+    id: name,
+    name: name,
+    type: 'application/pdf',
+    storagePath: 'pm/projects/demo/' + name
+  }, extra || {});
+}
+
+test('a pump curve file ranks first and is the only recommendation', () => {
+  const ranked = calc.rankCurveDocuments([
+    curveDoc('quotation.pdf'),
+    curveDoc('MSB drawing.pdf'),
+    curveDoc('site photo.jpg', { type: 'image/jpeg' }),
+    curveDoc('PK Lee - Pump Curve CR125-2-2 (99142432).pdf'),
+    curveDoc('AAA technical data sheet.pdf'),
+    curveDoc('pump curve notes.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })
+  ], 'CR125-2-2');
+  assert.deepEqual(ranked.map(r => r.doc.name), [
+    'PK Lee - Pump Curve CR125-2-2 (99142432).pdf',
+    'AAA technical data sheet.pdf',
+    'MSB drawing.pdf',
+    'quotation.pdf',
+    'site photo.jpg'
+  ]);
+  assert.equal(ranked[0].recommend, true);
+  assert.equal(ranked.filter(r => r.recommend).length, 1);
+  assert.equal(ranked[0].modelHit, true);
+  assert.equal(ranked[0].score, 160);
+  assert.equal(ranked[1].score, 30);
+  assert.equal(ranked[1].recommend, false);
+  assert.ok(ranked.every(r => !/\.docx$/.test(r.doc.name)));
+});
+
+test('CR125 matches CR 125, and a model match is recommended below a score of 100', () => {
+  const spaced = calc.rankCurveDocuments([
+    curveDoc('quotation.pdf'),
+    curveDoc('CR 125 datasheet.pdf')
+  ], 'CR125-2-2');
+  assert.equal(spaced[0].doc.name, 'CR 125 datasheet.pdf');
+  assert.equal(spaced[0].modelHit, true);
+  assert.equal(spaced[0].recommend, true);
+  assert.equal(spaced[0].score, 80);
+  const hyphen = calc.scoreCurveDocument(curveDoc('CR-125 brochure.pdf'), 'CR125-2-2');
+  assert.equal(hyphen.modelHit, true);
+  assert.equal(hyphen.score, 60);
+  const other = calc.scoreCurveDocument(curveDoc('CR1250 manual.pdf'), 'CR125-2-2');
+  assert.equal(other.modelHit, false);
+  const short = calc.scoreCurveDocument(curveDoc('page 2.pdf'), 'CR125-2-2');
+  assert.equal(short.modelHit, false);
+});
+
+test('curve words in the title or description outrank a plain PDF', () => {
+  const ranked = calc.rankCurveDocuments([
+    curveDoc('quotation.pdf'),
+    curveDoc('scan.pdf', { title: 'Performance curve' }),
+    curveDoc('plot.pdf', { description: 'Q-H characteristic' }),
+    curveDoc('PUMP CURVE.PDF')
+  ], 'CR125-2-2');
+  assert.deepEqual(ranked.map(r => r.doc.name), [
+    'plot.pdf',
+    'PUMP CURVE.PDF',
+    'scan.pdf',
+    'quotation.pdf'
+  ]);
+  assert.equal(ranked[0].score, 110);
+  assert.equal(ranked[0].recommend, true);
+  assert.equal(ranked[3].recommend, false);
+  const named = calc.scoreCurveDocument(curveDoc('pump characteristic.jpg', { type: 'image/jpeg' }), '');
+  assert.equal(named.score, 110);
+});
+
+test('with no curve or pump-model match, name order stays and nothing is recommended', () => {
+  const ranked = calc.rankCurveDocuments([
+    curveDoc('quotation.pdf'),
+    curveDoc('site photo.jpg', { type: 'image/jpeg' }),
+    curveDoc('MSB drawing.pdf'),
+    curveDoc('AAA technical data sheet.pdf'),
+    curveDoc('notes.docx', { type: 'application/msword' })
+  ], 'CR125-2-2');
+  assert.deepEqual(ranked.map(r => r.doc.name), [
+    'AAA technical data sheet.pdf',
+    'MSB drawing.pdf',
+    'quotation.pdf',
+    'site photo.jpg'
+  ]);
+  assert.ok(ranked.every(r => r.recommend === false));
+  assert.equal(ranked[0].score, 30);
+  assert.equal(ranked[2].score, 10);
+});
+
+test('CP-45 matches the whole model, not the short pieces', () => {
+  const ranked = calc.rankCurveDocuments([
+    curveDoc('CP.pdf'),
+    curveDoc('45.pdf'),
+    curveDoc('CP 45 manual.pdf'),
+    curveDoc('CP45.pdf')
+  ], 'CP-45');
+  assert.equal(ranked[0].doc.name, 'CP 45 manual.pdf');
+  assert.equal(ranked[0].modelHit, true);
+  assert.equal(ranked[0].recommend, true);
+  assert.equal(ranked[1].doc.name, 'CP45.pdf');
+  assert.equal(ranked[1].modelHit, true);
+  assert.equal(ranked[1].recommend, false);
+  assert.equal(ranked[2].modelHit, false);
+  assert.equal(ranked[3].modelHit, false);
+});
+
+test('equal scores keep the previous name order', () => {
+  const ranked = calc.rankCurveDocuments([
+    curveDoc('zeta.pdf'),
+    curveDoc('alpha.pdf'),
+    curveDoc('mid.pdf')
+  ], '');
+  assert.deepEqual(ranked.map(r => r.doc.name), ['alpha.pdf', 'mid.pdf', 'zeta.pdf']);
+  assert.ok(ranked.every(r => r.score === 10 && r.recommend === false));
+});
+
 test('alignment tolerance and bearing temperature limit', () => {
   assert.equal(calc.ALIGN_TOL_MM, 0.25);
   assert.equal(calc.TEMP_LIMIT_C, 70);

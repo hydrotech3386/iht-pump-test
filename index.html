@@ -82,6 +82,9 @@ canvas.sig{display:block;width:100%;height:140px;background:#fff;border-radius:1
 label.btn{position:relative}
 label.btn input,.pick input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
 .btn+label.btn,label.btn+.btn{margin-top:8px}
+.btn.docpick{display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left}
+.doc-name{min-width:0}
+.rec-badge{flex:none;font-size:11px;line-height:1.3;font-weight:700;padding:2px 7px;border-radius:99px;background:rgba(76,210,138,.18);color:var(--ok)}
 .pick{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px}
 .pick label{position:relative;display:flex;align-items:center;justify-content:center;min-height:48px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--raise);font-weight:700;font-size:13px;text-align:center}
 .thumbs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
@@ -1693,12 +1696,6 @@ function activeCurveSource(set) {
   if (set.curve && set.curve.storagePath) return { source: set.curve.source || 'project', storagePath: set.curve.storagePath, name: set.curve.name || '', type: set.curve.fileType || '', mediaId: '' };
   return null;
 }
-function isCurveDoc(d) {
-  if (!d || !d.storagePath) return false;
-  const t = String(d.type || '').toLowerCase();
-  const n = String(d.name || '').toLowerCase();
-  return t === 'application/pdf' || t.indexOf('image/') === 0 || /\.(pdf|png|jpe?g|webp|gif)$/.test(n);
-}
 function curveCard(s) {
   const src = activeCurveSource(s);
   return '<div class="card" id="curveCard"><h2>Pump curve</h2>' +
@@ -1801,10 +1798,14 @@ async function readCurve(set) {
   }
 }
 async function importCurve(set) {
-  const docs = (await by('documents', 'projectId', set.projectId)).filter(isCurveDoc);
-  docs.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  const ranked = C.rankCurveDocuments(await by('documents', 'projectId', set.projectId), set.pump && set.pump.model);
+  const docs = ranked.map(r => r.doc);
   const o = sheet('<h3>Project documents</h3><p class="note" style="margin-bottom:10px">PDFs and images already stored for this project in Project Management.</p>' +
-    (docs.length ? docs.map(d => '<button type="button" class="btn" data-doc="' + esc(d.id) + '" data-testid="doc-pick">' + esc(d.name || d.storagePath) + '</button>').join('') : '<p class="note">No PDF or image documents on this project yet.</p>') +
+    (ranked.length ? ranked.map(r => {
+      const d = r.doc;
+      const badge = r.recommend ? '<span class="rec-badge" data-testid="doc-recommended">Recommended</span>' : '';
+      return '<button type="button" class="btn docpick" data-doc="' + esc(d.id) + '" data-testid="doc-pick"><span class="doc-name">' + esc(d.name || d.storagePath) + '</span>' + badge + '</button>';
+    }).join('') : '<p class="note">No PDF or image documents on this project yet.</p>') +
     '<button class="btn ghost" id="docX">Cancel</button>');
   $('#docX', o).onclick = () => o.remove();
   o.querySelectorAll('[data-doc]').forEach(b => b.onclick = async () => {
@@ -2132,6 +2133,7 @@ async function boot() {
       flush: () => flush(),
       stub(name, fn) { cloud.handlers[name] = fn; },
       calls() { return cloud.calls; },
+      setDocuments: docs => replaceDocuments(docs || {}),
       snapshot: async () => ({
         projects: await all('projects'),
         pumpSets: await all('pumpSets'),
