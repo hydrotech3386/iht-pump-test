@@ -119,12 +119,14 @@ label.btn input,.pick input{position:absolute;inset:0;opacity:0;width:100%;heigh
 table.perf{border-collapse:separate;border-spacing:0;width:100%;font-size:13px}
 table.perf.all{width:max-content;min-width:100%}
 table.perf th,table.perf td{padding:6px 4px;white-space:nowrap;border-bottom:1px solid var(--line);text-align:right;background:var(--card);font-variant-numeric:tabular-nums}
-table.perf.key{table-layout:fixed}
+table.perf.key{width:max-content;min-width:100%}
 table.perf th{font-size:10px;color:var(--muted);font-weight:700}
 table.perf th:first-child,table.perf td:first-child{position:sticky;left:0;z-index:1;text-align:left;box-shadow:1px 0 0 var(--line);width:2rem}
 table.perf tr.duty td{background:#3a2a3c}
 table.perf tr.duty td:first-child{box-shadow:inset 3px 0 0 var(--red),1px 0 0 var(--line)}
 table.perf td.hint{color:var(--warn);font-weight:700;font-size:11px}
+table.perf td.neg{color:#e0a15a}
+table.perf.key th,table.perf.key td{white-space:nowrap}
 .rated-line{margin:0 0 4px}
 .textlink{display:inline;width:auto;min-height:0;margin:0;padding:0;border:0;background:none;color:var(--muted);font-size:13px;font-weight:700;text-decoration:underline}
 details.fold{margin-top:8px;border-top:1px solid var(--line)}
@@ -1028,23 +1030,30 @@ function paintResults(rec, sets) {
   const host = $('#perfResults');
   if (!host) return;
   const set = (sets || []).find(s => s.id === rec.pumpSetId);
-  const table = C.performanceTable(rec.points || [], specFrom(set), ratedOf(rec, set));
-  const cols = table.columns.filter(c => perfView === 'all' || c.keyView);
+  const curve = set && set.curve;
+  const table = C.performanceTable(rec.points || [], specFrom(set), ratedOf(rec, set), curve);
+  const cols = table.columns.filter(c => perfView === 'all' || c.keyView)
+    .concat((table.liveColumns || []).filter(c => perfView === 'all' || c.keyView));
   const head = '<tr>' + cols.map(c => '<th>' + esc(perfView === 'key' && c.keyLabel ? c.keyLabel : c.label) + '</th>').join('') + '</tr>';
   const body = table.rows.map((row, i) => {
     const byKey = {};
-    row.cells.forEach(cell => { byKey[cell.key] = cell; });
+    row.cells.concat(row.extra || []).forEach(cell => { byKey[cell.key] = cell; });
     return '<tr' + (row.duty ? ' class="duty"' : '') + ' data-testid="result-row-' + i + '">' + cols.map(c => {
-      const cell = byKey[c.key];
-      const hint = cell.live.indexOf('enter ') === 0;
-      return '<td data-col="' + c.key + '" data-testid="cell-' + i + '-' + c.key + '"' + (hint ? ' class="hint"' : '') + '>' + esc(cell.live) + '</td>';
+      const cell = byKey[c.key] || { live: '—', hint: false, negative: false };
+      const hint = cell.hint || String(cell.live).indexOf('enter ') === 0;
+      const cls = [hint ? 'hint' : '', cell.negative ? 'neg' : ''].filter(Boolean).join(' ');
+      return '<td data-col="' + c.key + '" data-testid="cell-' + i + '-' + c.key + '"' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(cell.live) + '</td>';
     }).join('') + '</tr>';
   }).join('');
+  const savedCurve = curve && ((curve.points && curve.points.length) || curve.readAt);
+  const reread = savedCurve && !C.hasEfficiencyCurve(curve)
+    ? '<p class="note" data-testid="eff-reread">This curve has no efficiency. Read the curve again to add it.</p>'
+    : '';
   host.innerHTML = '<div class="seg" data-testid="results-view">' +
     '<button type="button" data-view="key" aria-pressed="' + (perfView === 'key') + '">Key</button>' +
     '<button type="button" data-view="all" aria-pressed="' + (perfView === 'all') + '">All columns</button></div>' +
     '<div class="hscroll" data-testid="results-scroll"><table class="perf ' + (perfView === 'all' ? 'all' : 'key') + '" data-testid="results-table"><thead>' +
-    head + '</thead><tbody>' + body + '</tbody></table></div>';
+    head + '</thead><tbody>' + body + '</tbody></table></div>' + reread;
   host.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { perfView = b.dataset.view; paintResults(rec, sets); });
 }
 function refreshCalcs(rec, sets) {
@@ -1865,11 +1874,13 @@ function recoChartSvg(points, result) {
     '<text x="' + (w - 70) + '" y="14" fill="#f2f4f8" font-size="11">Duty</text>' +
     '</svg>';
 }
-function curveSvg(points) {
+function curveSvg(points, efficiency) {
   const pts = C.curvePoints(points);
   if (pts.length < 2) return '<p class="note">At least two points are needed to draw the curve.</p>';
+  const effPts = (efficiency || []).map(p => ({ flow: C.num(p && p.flow), eta: C.num(p && (p.eta != null ? p.eta : p.eff)) }))
+    .filter(p => p.flow !== null && p.eta !== null).sort((a, b) => a.flow - b.flow);
   const w = 320, h = 200, L = 36, T = 14, R = 10, B = 28;
-  const qs = pts.map(p => p.flow), hs = pts.map(p => p.head);
+  const qs = pts.map(p => p.flow).concat(effPts.map(p => p.flow)), hs = pts.map(p => p.head);
   let minQ = Math.min.apply(null, qs), maxQ = Math.max.apply(null, qs);
   let minH = Math.min(0, Math.min.apply(null, hs)), maxH = Math.max.apply(null, hs);
   if (maxQ - minQ < 1e-6) maxQ = minQ + 1;
@@ -1881,10 +1892,11 @@ function curveSvg(points) {
   const Y = hv => T + ih - (hv - minH) / (maxH - minH) * ih;
   const line = pts.map(p => X(p.flow).toFixed(1) + ',' + Y(p.head).toFixed(1)).join(' ');
   let eff = '';
-  if (pts.some(p => p.eff !== null)) {
+  const effLine = effPts.length >= 2 ? effPts : pts.filter(p => p.eff !== null).map(p => ({ flow: p.flow, eta: p.eff }));
+  if (effLine.length >= 2) {
     const Ye = e => T + ih - (Math.max(0, Math.min(100, e)) / 100) * ih;
-    const el = pts.filter(p => p.eff !== null).map(p => X(p.flow).toFixed(1) + ',' + Ye(p.eff).toFixed(1)).join(' ');
-    eff = '<polyline points="' + el + '" fill="none" stroke="#4cd28a" stroke-width="2"/>';
+    const el = effLine.map(p => X(p.flow).toFixed(1) + ',' + Ye(p.eta).toFixed(1)).join(' ');
+    eff = '<polyline data-testid="eff-line" points="' + el + '" fill="none" stroke="#4cd28a" stroke-width="2"/>';
   }
   return '<svg viewBox="0 0 ' + w + ' ' + h + '" class="chart" data-testid="curve-chart" role="img" aria-label="Pump curve chart">' +
     '<line x1="' + L + '" y1="' + T + '" x2="' + L + '" y2="' + (T + ih) + '" stroke="#3a4a6b"/>' +
@@ -1940,6 +1952,10 @@ function curveFromReading(src, data) {
     eff: C.num(p && p.eff),
     powerKw: C.num(p && p.powerKw)
   })).filter(p => p.flow !== null && p.head !== null).sort((a, b) => a.flow - b.flow);
+  const efficiency = (Array.isArray(data.efficiency) ? data.efficiency : []).map(p => ({
+    flow: C.num(p && p.flow),
+    eta: C.num(p && (p.eta != null ? p.eta : p.eff))
+  })).filter(p => p.flow !== null && p.eta !== null).sort((a, b) => a.flow - b.flow);
   return {
     source: src.source || 'upload',
     storagePath: src.storagePath,
@@ -1953,6 +1969,7 @@ function curveFromReading(src, data) {
     maxFlow: C.num(data.maxFlow),
     notes: data.notes ? String(data.notes) : '',
     points: points,
+    efficiency: efficiency,
     readAt: Date.now()
   };
 }
@@ -2173,7 +2190,7 @@ function ratedLineHtml(rated) {
 function curveEditorHtml(curve, perc) {
   curve = curve || {};
   const field = (id, label, value) => '<div class="f"><label for="' + id + '">' + label + '</label><input class="in" id="' + id + '" value="' + esc(blank(value) ? '' : value) + '" inputmode="decimal" autocomplete="off"></div>';
-  return '<div id="curveSvg">' + curveSvg(curve.points) + '</div>' +
+  return '<div id="curveSvg">' + curveSvg(curve.points, curve.efficiency) + '</div>' +
     '<p class="note" data-testid="curve-notes"' + (curve.notes ? '' : ' hidden') + ' style="margin:8px 0">' + esc(curve.notes || '') + '</p>' +
     '<p class="note" style="margin:8px 0 4px">Percent of rated flow</p>' +
     '<div class="grid">' + perc.map((p, i) => '<div class="f"><label>Point ' + (i + 1) + ' %</label><input class="in" data-pct="' + i + '" data-testid="pct-' + i + '" inputmode="decimal" value="' + esc(p) + '" autocomplete="off"></div>').join('') + '</div>' +
@@ -2269,7 +2286,7 @@ function wireRecommended(set) {
     refreshSetReco(set);
     if (t.dataset && t.dataset.cf) {
       const box = $('#curveSvg');
-      if (box) box.innerHTML = curveSvg(set.curve.points);
+      if (box) box.innerHTML = curveSvg(set.curve.points, set.curve.efficiency);
     }
   });
   const add = $('#addPt');
