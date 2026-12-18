@@ -672,6 +672,12 @@
     { key: 'pump', label: 'Pump eff', keyView: true }
   ];
 
+  /* Live results only. The PDF report keeps the 18 columns above. */
+  const LIVE_COLUMNS = [
+    { key: 'ratedEff', label: 'Rated eff', keyView: true },
+    { key: 'deviation', label: 'Deviation', keyView: true }
+  ];
+
   function perfText(v) {
     if (v === null || v === undefined) return '';
     return String(v).trim();
@@ -686,13 +692,74 @@
   }
   function perfCell(key, pdf, hints) {
     const hint = hints[key];
-    return { key: key, pdf: pdf, live: hint ? hint : (pdf === '' ? '—' : pdf) };
+    return { key: key, pdf: pdf, live: hint ? hint : (pdf === '' ? '—' : pdf), hint: !!hint, negative: false };
+  }
+
+  /* Efficiency curve samples. A dedicated efficiency array wins. Older curves
+     that stored eta on the Q-H points still work. One point is not a curve. */
+  function efficiencySamples(curve) {
+    curve = curve || {};
+    const take = function (list, etaOf) {
+      return (list || []).map(function (p) {
+        return { flow: num(p && p.flow), eta: num(etaOf(p)) };
+      }).filter(function (p) {
+        return p.flow !== null && p.eta !== null;
+      }).sort(function (a, b) { return a.flow - b.flow; });
+    };
+    const dedicated = take(curve.efficiency, function (p) {
+      return p && (p.eta != null ? p.eta : p.eff);
+    });
+    if (dedicated.length >= 2) return dedicated;
+    const onHead = take(curvePoints(curve.points), function (p) { return p && p.eff; });
+    return onHead.length >= 2 ? onHead : [];
+  }
+
+  /* Linear interpolation on the efficiency curve. Endpoints count. Outside
+     the drawn curve is out of range: do not extrapolate. */
+  function ratedEfficiencyAt(curve, flow) {
+    const samples = efficiencySamples(curve);
+    if (samples.length < 2) return { eta: null, hint: 'no eff curve' };
+    const q = num(flow);
+    if (q === null) return { eta: null, hint: '' };
+    const first = samples[0];
+    const last = samples[samples.length - 1];
+    if (q < first.flow || q > last.flow) return { eta: null, hint: 'out of range' };
+    if (q === first.flow) return { eta: first.eta, hint: '' };
+    if (q === last.flow) return { eta: last.eta, hint: '' };
+    for (let i = 1; i < samples.length; i++) {
+      const a = samples[i - 1];
+      const b = samples[i];
+      if (q <= b.flow) {
+        const span = b.flow - a.flow;
+        const t = span ? (q - a.flow) / span : 0;
+        return { eta: a.eta + (b.eta - a.eta) * t, hint: '' };
+      }
+    }
+    return { eta: null, hint: 'out of range' };
+  }
+
+  function hasEfficiencyCurve(curve) {
+    return efficiencySamples(curve).length >= 2;
+  }
+
+  /* Site pump eff minus rated eff, in percentage points, from the same
+     1-decimal figures the table shows. */
+  function formatDeviation(siteFraction, ratedPercent) {
+    if (siteFraction === null || ratedPercent === null) return { text: '', negative: false };
+    const site = roundTo(siteFraction * 100, 1);
+    const rated = roundTo(ratedPercent, 1);
+    if (site === null || rated === null) return { text: '', negative: false };
+    const delta = roundTo(site - rated, 1);
+    if (delta === null) return { text: '', negative: false };
+    const abs = Math.abs(delta).toFixed(1);
+    const text = delta > 0 ? ('+' + abs) : (delta < 0 ? ('\u2212' + abs) : '0.0');
+    return { text: text, negative: delta < 0 };
   }
 
   /* The PDF performance table and the phone preview. pdf is blank when a
      figure cannot be computed; live says what is missing when the row
      already has the readings and a pump-set value is the gap. */
-  function performanceTable(points, spec, ratedFlow) {
+  function performanceTable(points, spec, ratedFlow, curve) {
     spec = spec || {};
     const pf = asFraction(spec.motorPf);
     const motorEff = asFraction(spec.motorEff);
@@ -731,8 +798,15 @@
       } else if (r.overall !== null && motorEff === null) {
         hints.pump = 'enter motor eff';
       }
+      const rated = ratedEfficiencyAt(curve, q);
+      const ratedLive = rated.hint ? ('— ' + rated.hint) : (rated.eta === null ? '—' : (roundTo(rated.eta, 1).toFixed(1) + '%'));
+      const dev = formatDeviation(r.pump, rated.eta);
       return {
         duty: i === dutyIdx,
+        extra: [
+          { key: 'ratedEff', pdf: '', live: ratedLive, hint: !!rated.hint, negative: false },
+          { key: 'deviation', pdf: '', live: dev.text || '—', hint: false, negative: dev.negative }
+        ],
         cells: [
           perfCell('n', perfText(pt.n), hints),
           perfCell('min', perfText(pt.flowMin), hints),
@@ -755,7 +829,7 @@
         ]
       };
     });
-    return { columns: PERF_COLUMNS, rows: rows };
+    return { columns: PERF_COLUMNS, liveColumns: LIVE_COLUMNS, rows: rows };
   }
 
   function videoProblem(size, durationSec) {
@@ -788,6 +862,9 @@
     copyPumpSetup: copyPumpSetup,
     pumpUnits: pumpUnits,
     performanceTable: performanceTable,
+    ratedEfficiencyAt: ratedEfficiencyAt,
+    hasEfficiencyCurve: hasEfficiencyCurve,
+    formatDeviation: formatDeviation,
     velocityHeadSheet: velocityHeadSheet,
     overAlign: overAlign,
     overTemp: overTemp,

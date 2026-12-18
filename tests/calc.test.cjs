@@ -290,6 +290,72 @@ test('missing power factor and motor efficiency are named, and an incomplete row
   assert.equal(partial.rows[0].duty, false);
 });
 
+test('rated efficiency is interpolated on the efficiency curve and deviation is signed', () => {
+  const curve = {
+    efficiency: [{ flow: 10, eta: 50 }, { flow: 30, eta: 70 }, { flow: 50, eta: 60 }]
+  };
+  const at = calc.ratedEfficiencyAt(curve, 36);
+  assert.equal(at.hint, '');
+  assert.ok(Math.abs(at.eta - 67) < 1e-9);
+  assert.equal(calc.ratedEfficiencyAt(curve, 10).eta, 50);
+  assert.equal(calc.ratedEfficiencyAt(curve, 50).eta, 60);
+  assert.equal(calc.ratedEfficiencyAt(curve, 9).hint, 'out of range');
+  assert.equal(calc.ratedEfficiencyAt(curve, 51).hint, 'out of range');
+  assert.equal(calc.ratedEfficiencyAt(curve, '').hint, '');
+  assert.equal(calc.ratedEfficiencyAt(curve, '').eta, null);
+
+  const fromHead = calc.ratedEfficiencyAt({
+    points: [{ flow: 0, head: 40, eff: 40 }, { flow: 40, head: 20, eff: 80 }]
+  }, 20);
+  assert.equal(fromHead.eta, 60);
+  assert.equal(calc.ratedEfficiencyAt({
+    efficiency: [{ flow: 36, eta: 50 }],
+    points: [{ flow: 0, head: 40, eff: 40 }, { flow: 40, head: 20, eff: 80 }]
+  }, 20).eta, 60);
+  assert.equal(calc.ratedEfficiencyAt({
+    efficiency: [{ flow: 36, eta: 55 }, { flow: 40, eta: 50 }],
+    points: [{ flow: 0, head: 40, eff: 90 }, { flow: 40, head: 20, eff: 90 }]
+  }, 36).eta, 55);
+  assert.equal(calc.ratedEfficiencyAt({
+    points: [{ flow: 0, head: 40, eff: null }, { flow: 40, head: 10, eff: null }]
+  }, 20).hint, 'no eff curve');
+  assert.equal(calc.hasEfficiencyCurve({ points: [{ flow: 0, head: 40 }] }), false);
+
+  const table = calc.performanceTable([fullPoint], {
+    suctionDia: '100', dischargeDia: '100', motorPf: '0.85', motorEff: '0.90'
+  }, 36, curve);
+  const extra = Object.fromEntries(table.rows[0].extra.map(c => [c.key, c]));
+  assert.equal(extra.ratedEff.live, '67.0%');
+  assert.equal(extra.ratedEff.pdf, '');
+  assert.equal(extra.deviation.live, '\u2212' + '29.1');
+  assert.equal(extra.deviation.pdf, '');
+  assert.equal(extra.deviation.negative, true);
+  assert.equal(table.columns.length, 18);
+  assert.deepEqual(table.liveColumns.map(c => c.label), ['Rated eff', 'Deviation']);
+  assert.equal(table.liveColumns.every(c => c.keyView), true);
+
+  const high = calc.formatDeviation(0.5, 40);
+  assert.equal(high.text, '+10.0');
+  assert.equal(high.negative, false);
+  assert.equal(calc.formatDeviation(0.379, 37.9).text, '0.0');
+  assert.equal(calc.formatDeviation(null, 67).text, '');
+
+  const missing = calc.performanceTable([fullPoint], {
+    suctionDia: '100', dischargeDia: '100', motorPf: '0.85', motorEff: '0.90'
+  }, 36, { points: [{ flow: 0, head: 30, eff: null }, { flow: 40, head: 10, eff: null }] });
+  const blank = Object.fromEntries(missing.rows[0].extra.map(c => [c.key, c]));
+  assert.equal(blank.ratedEff.live, '— no eff curve');
+  assert.equal(blank.deviation.live, '—');
+  const outside = calc.performanceTable([{
+    n: 1, flowAvg: '80', p1: '1', p2: '21', dh: '0.5', volts: '400', amps: '10'
+  }], {
+    suctionDia: '100', dischargeDia: '100', motorPf: '0.85', motorEff: '0.90'
+  }, 36, curve);
+  const out = Object.fromEntries(outside.rows[0].extra.map(c => [c.key, c]));
+  assert.equal(out.ratedEff.live, '— out of range');
+  assert.equal(out.deviation.live, '—');
+});
+
 test('the duty mark is the row nearest the rated flow', () => {
   const table = calc.performanceTable([
     { n: 1, flowAvg: '30', p1: '', p2: '', dh: '0', volts: '', amps: '' },
