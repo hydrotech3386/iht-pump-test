@@ -70,4 +70,21 @@ test('the performance table updates as readings are typed', async ({ page }) => 
   await expect(page.getByTestId('cell-0-min')).toHaveCount(0);
   await expect(page.locator('#saved')).toHaveText('Synced', { timeout: 15000 });
   await shot(page, 'phone_live_table_full.png');
+
+  const card = page.getByTestId('point-card').first();
+  await expect(card.locator('input')).toHaveCount(8);
+  await expect(card.locator('.outs, [data-calc], b')).toHaveCount(0);
+  await card.evaluate(el => {
+    const header = document.querySelector('header');
+    const y = el.getBoundingClientRect().top + window.scrollY - ((header && header.offsetHeight) || 0) - 8;
+    window.scrollTo(0, Math.max(0, y));
+  });
+  await page.screenshot({ path: path.join(ART, 'phone_point_entry.png'), fullPage: false, scale: 'css' });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await card.evaluate(el => {
+    const header = document.querySelector('header');
+    const y = el.getBoundingClientRect().top + window.scrollY - ((header && header.offsetHeight) || 0) - 8;
+    window.scrollTo(0, Math.max(0, y));
+  });
+  await page.screenshot({ path: path.join(ART, 'desktop_point_entry.png'), fullPage: false, scale: 'css' });
 });
