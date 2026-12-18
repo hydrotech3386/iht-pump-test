@@ -63,7 +63,6 @@ test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => 
   await page.goto('/?e2e=1&fresh=1');
   await page.getByRole('button', { name: /Taman Mawar Tank/ }).click();
   await page.getByTestId('add-pump').click();
-  await page.locator('#pno').fill('1');
 
   await page.evaluate(() => {
     window.__iht.stub('readNameplate', () => {

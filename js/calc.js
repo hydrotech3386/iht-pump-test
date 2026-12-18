@@ -114,6 +114,7 @@
   function emptyVibPump(pumpSetId) {
     return {
       pumpSetId: pumpSetId || '',
+      pumpNo: '1',
       noise: '',
       parts: VIB_PARTS.map(function () { return emptyPart(); })
     };
@@ -589,6 +590,17 @@
     return d;
   }
 
+  /* Units 1..qty. An older set with only pumpNo is a single pump of that number. */
+  function pumpUnits(set) {
+    const q = parseInt(set && set.qty, 10);
+    if (q >= 1) {
+      const nums = [];
+      for (let i = 1; i <= q; i++) nums.push(String(i));
+      return nums;
+    }
+    return [String((set && set.pumpNo) || '1')];
+  }
+
   /* Reusable pump setup. Omits the unit's own number, serial, readings,
      signatures, photos and dates. Curve points and the five target flows stay. */
   function copyPumpSetup(set, perf) {
@@ -774,6 +786,7 @@
     readMotorPlate: readMotorPlate,
     normalizeMotorPlate: normalizeMotorPlate,
     copyPumpSetup: copyPumpSetup,
+    pumpUnits: pumpUnits,
     performanceTable: performanceTable,
     velocityHeadSheet: velocityHeadSheet,
     overAlign: overAlign,

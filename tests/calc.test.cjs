@@ -399,6 +399,13 @@ test('copying a pump keeps the setup and drops the unit-specific data', () => {
   assert.equal(setup.media, undefined);
 });
 
+test('a pump set quantity numbers the pumps, and an older set keeps its pump number', () => {
+  assert.deepEqual(calc.pumpUnits({ qty: '3', pumpNo: '1' }), ['1', '2', '3']);
+  assert.deepEqual(calc.pumpUnits({ qty: 1, pumpNo: '9' }), ['1']);
+  assert.deepEqual(calc.pumpUnits({ pumpNo: '7' }), ['7']);
+  assert.deepEqual(calc.pumpUnits({}), ['1']);
+});
+
 test('alignment tolerance and bearing temperature limit', () => {
   assert.equal(calc.ALIGN_TOL_MM, 0.25);
   assert.equal(calc.TEMP_LIMIT_C, 70);
