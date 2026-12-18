@@ -449,6 +449,196 @@
     return best.pf;
   }
 
+  /* Malaysia supply used for motor nameplates: 415 V, 3-phase, 50 Hz. */
+  const SUPPLY_V = 415;
+  const SUPPLY_HZ = 50;
+
+  function commaDecimals(s) {
+    return String(s == null ? '' : s).replace(/(\d),(\d)/g, '$1.$2');
+  }
+  function rangeList(token) {
+    return commaDecimals(token).split(/\s*-\s*/).map(function (part) {
+      const m = String(part).match(/(\d+(?:\.\d+)?)/);
+      return m ? parseFloat(m[1]) : null;
+    }).filter(function (n) { return n !== null && !Number.isNaN(n); });
+  }
+  function dyGroups(text) {
+    const t = commaDecimals(text);
+    const m = t.match(/(\d+(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?(?:\s*\/\s*\d+(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?)*)/);
+    if (!m) return [];
+    return m[1].split(/\s*\/\s*/).map(rangeList).filter(function (g) { return g.length; });
+  }
+  function nearestIndex(values, target) {
+    let idx = 0, best = Infinity;
+    values.forEach(function (v, i) {
+      const d = Math.abs(v - target);
+      if (d < best) { best = d; idx = i; }
+    });
+    return idx;
+  }
+  /* A slash is delta then star. Inside a range, the first number matches the
+     first voltage and the second number matches the second. 415 V picks that end. */
+  function pickPaired(voltageText, valueText) {
+    if (valueText == null || String(valueText).trim() === '') return null;
+    const valueGroups = dyGroups(String(valueText));
+    if (!valueGroups.length) return null;
+    const voltGroups = dyGroups(String(voltageText || ''));
+    let g = 0;
+    let idx = 0;
+    if (voltGroups.length) {
+      let best = Infinity;
+      voltGroups.forEach(function (group, i) {
+        const d = Math.min.apply(null, group.map(function (v) { return Math.abs(v - SUPPLY_V); }));
+        if (d < best) { best = d; g = i; }
+      });
+      idx = nearestIndex(voltGroups[g], SUPPLY_V);
+    }
+    const chosen = valueGroups[Math.min(g, valueGroups.length - 1)];
+    if (!chosen || !chosen.length) return null;
+    if (chosen.length === 1) return chosen[0];
+    return chosen[Math.min(idx, chosen.length - 1)];
+  }
+  function hz50Text(text) {
+    const t = String(text || '').replace(/\r/g, '');
+    const at = t.search(/50\s*Hz/i);
+    if (at < 0) return t;
+    const rest = t.slice(at);
+    const next = rest.slice(1).search(/60\s*Hz/i);
+    return next < 0 ? rest : rest.slice(0, next + 1);
+  }
+  function lineAfter(section, re) {
+    const lines = String(section || '').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(re);
+      if (m) return lines[i].slice(m.index + m[0].length);
+    }
+    return '';
+  }
+  function fmtAmp(n) {
+    if (n == null || Number.isNaN(n)) return null;
+    const r = Math.round(n * 10) / 10;
+    return Number.isInteger(r) ? String(r) : r.toFixed(1);
+  }
+  function fmtPlain(n) {
+    if (n == null || Number.isNaN(n)) return null;
+    const r = Math.round(n * 1000) / 1000;
+    return String(r);
+  }
+
+  /* 50 Hz column only. Paired ranges are read at 415 V (delta, before the slash). */
+  function readMotorPlate(text) {
+    const section = hz50Text(text);
+    const voltageTail = lineAfter(section, /\bU\s+/i) || section;
+    const effLine = lineAfter(section, /Eff(?:iciency)?/i);
+    const effPct = commaDecimals(effLine).match(/(\d+(?:\.\d+)?)\s*%/);
+    const eff = effPct ? parseFloat(effPct[1]) : null;
+    const pf = pickPaired(voltageTail, lineAfter(section, /Cos\s*phi\s*/i));
+    const kw = String(text || '').match(/(\d+(?:[.,]\d+)?)\s*kW/i);
+    const pole = String(text || '').match(/(\d+)\s*pole/i);
+    return {
+      hz: /50\s*Hz/i.test(text || '') ? 50 : null,
+      voltage: pickPaired(voltageTail, voltageTail),
+      fla: pickPaired(voltageTail, lineAfter(section, /FLA\)?\s*/i)),
+      imax: pickPaired(voltageTail, lineAfter(section, /Imax\s*/i)),
+      pf: pf != null && pf >= 0.5 && pf <= 1 ? Math.round(pf * 1000) / 1000 : null,
+      speed: pickPaired(voltageTail, lineAfter(section, /\bn\s+(?=\d)/i)),
+      eff: eff,
+      power: kw ? parseFloat(commaDecimals(kw[1])) : null,
+      poles: pole ? Number(pole[1]) : null
+    };
+  }
+
+  function normalizeMotorPlate(data) {
+    const d = Object.assign({}, data || {});
+    const fromText = d.plateText ? readMotorPlate(d.plateText) : null;
+    const voltageText = d.ratedV != null && String(d.ratedV).trim() !== ''
+      ? String(d.ratedV)
+      : (fromText && fromText.voltage != null ? String(fromText.voltage) : '');
+    function fromField(value, fallback) {
+      if (value != null && String(value).trim() !== '') {
+        const n = pickPaired(voltageText || String(value), String(value));
+        if (n != null) return n;
+      }
+      return fallback == null ? null : fallback;
+    }
+    const voltage = fromField(d.ratedV, fromText && fromText.voltage);
+    const fla = fromField(d.ratedA, fromText && fromText.fla);
+    const imaxField = d.imax != null && String(d.imax).trim() !== '';
+    const imax = imaxField ? fromField(d.imax, null) : (fromText ? fromText.imax : null);
+    let pf = null;
+    if (d.powerFactor != null && String(d.powerFactor).trim() !== '') {
+      const s = String(d.powerFactor);
+      if (/hz| at /i.test(s)) pf = selectPowerFactor(s, voltage || SUPPLY_V, SUPPLY_HZ);
+      else {
+        const n = pickPaired(voltageText || String(voltage || SUPPLY_V), s);
+        pf = n != null && n >= 0.5 && n <= 1 ? Math.round(n * 1000) / 1000 : selectPowerFactor(s, voltage || SUPPLY_V, SUPPLY_HZ);
+      }
+    } else if (fromText) pf = fromText.pf;
+    const eff = fromField(d.motorEff, fromText && fromText.eff);
+    const speed = fromField(d.rpm, fromText && fromText.speed);
+    if (voltage != null) d.ratedV = fmtPlain(voltage);
+    if (fla != null) d.fla = fmtAmp(fla);
+    if (imax != null) d.imax = fmtAmp(imax);
+    else if (fla != null) d.imax = fmtAmp(fla);
+    else d.imax = null;
+    d.powerFactor = pf != null ? String(pf) : null;
+    if (eff != null) d.motorEff = fmtPlain(eff);
+    if (speed != null) d.rpm = String(Math.round(speed));
+    d.hz = (fromText && fromText.hz) || (/50/.test(String(d.hz || '')) ? 50 : (d.hz || null));
+    if (d.hz != null) d.hz = String(d.hz);
+    return d;
+  }
+
+  /* Reusable pump setup. Omits the unit's own number, serial, readings,
+     signatures, photos and dates. Curve points and the five target flows stay. */
+  function copyPumpSetup(set, perf) {
+    set = set || {};
+    const pump = set.pump || {};
+    const motor = set.motor || {};
+    const inv = set.inverter || {};
+    const curve = set.curve ? JSON.parse(JSON.stringify(set.curve)) : null;
+    let curveSource = null;
+    const src = set.curveSource && set.curveSource.storagePath ? set.curveSource : null;
+    if (src) {
+      curveSource = {
+        source: src.source || 'project',
+        storagePath: src.storagePath,
+        name: src.name || '',
+        type: src.type || '',
+        mediaId: ''
+      };
+    }
+    const points = emptyPoints().map(function (pt, i) {
+      const s = (perf && perf.points && perf.points[i]) || {};
+      pt.targetFlow = s.targetFlow != null ? s.targetFlow : '';
+      pt.expectedHead = s.expectedHead != null ? s.expectedHead : '';
+      pt.expectedEff = s.expectedEff != null ? s.expectedEff : '';
+      pt.targetPercent = s.targetPercent != null ? s.targetPercent : '';
+      return pt;
+    });
+    return {
+      pump: {
+        make: pump.make || '', model: pump.model || '',
+        capacity: pump.capacity || '', head: pump.head || ''
+      },
+      motor: {
+        make: motor.make || '', model: motor.model || '', kW: motor.kW || '',
+        maxAmp: motor.maxAmp || '', fla: motor.fla || '', pf: motor.pf || '',
+        eff: motor.eff || '', voltage: motor.voltage || '', speed: motor.speed || ''
+      },
+      inverter: { hz: inv.hz || '', eff: inv.eff || '' },
+      suctionDia: set.suctionDia || '',
+      dischargeDia: set.dischargeDia || '',
+      curve: curve,
+      curveSource: curveSource,
+      perf: {
+        ratedFlow: perf && perf.ratedFlow != null ? perf.ratedFlow : '',
+        flowPercents: perf && Array.isArray(perf.flowPercents) ? perf.flowPercents.slice() : null,
+        points: points
+      }
+    };
+  }
+
   const PERF_COLUMNS = [
     { key: 'n', label: 'No.', keyView: true },
     { key: 'min', label: 'Min', meas: true },
@@ -581,6 +771,9 @@
     calcPoint: calcPoint,
     resolvePerformanceSpec: resolvePerformanceSpec,
     selectPowerFactor: selectPowerFactor,
+    readMotorPlate: readMotorPlate,
+    normalizeMotorPlate: normalizeMotorPlate,
+    copyPumpSetup: copyPumpSetup,
     performanceTable: performanceTable,
     velocityHeadSheet: velocityHeadSheet,
     overAlign: overAlign,

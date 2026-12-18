@@ -35,6 +35,7 @@ header{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:2px
 .hbtn{flex:none;min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:none;font-size:13px;font-weight:600}
 main{padding:12px;padding-bottom:calc(28px + env(safe-area-inset-bottom));max-width:720px;margin:0 auto}
 .card{background:var(--card);border-radius:var(--r);padding:14px;margin-bottom:12px}
+.card.copied{box-shadow:inset 3px 0 0 rgba(255,180,84,.85)}
 .card>h2{font-size:15px;font-weight:700;margin-bottom:12px;display:flex;align-items:center;gap:8px}
 .card>h2::before{content:"";width:4px;height:16px;border-radius:2px;background:var(--red)}
 .note{font-size:13px;color:var(--muted)}
@@ -717,9 +718,9 @@ async function renderProject(id, my) {
 
 async function newSet(project) {
   const s = {
-    id: uid(), projectId: project.id, pumpNo: '',
+    id: uid(), projectId: project.id, pumpNo: '', serial: '',
     pump: { make: '', model: '', capacity: '', head: '' },
-    motor: { make: '', model: '', kW: '', maxAmp: '', pf: '', eff: '' },
+    motor: { make: '', model: '', kW: '', maxAmp: '', fla: '', pf: '', eff: '', voltage: '', speed: '' },
     inverter: { hz: '', eff: '' },
     suctionDia: '', dischargeDia: '',
     createdBy: me.uid, createdAt: Date.now(), updatedAt: Date.now()
@@ -728,8 +729,99 @@ async function newSet(project) {
   scheduleSync();
   go('#/s/' + project.id + '/' + s.id);
 }
+async function newPerfCopy(project, sets, prior) {
+  const latest = prior.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
+  const sourceId = latest.pumpSetId;
+  const source = sets.find(s => s.id === sourceId) || await get('pumpSets', sourceId);
+  const perf = prior.filter(r => r.type === 'perf' && r.pumpSetId === sourceId)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
+  const setup = C.copyPumpSetup(source, perf);
+  const recId = uid();
+  const pumpId = uid();
+  const spawned = {
+    id: pumpId, projectId: project.id, pumpNo: '', serial: '',
+    pump: setup.pump, motor: setup.motor, inverter: setup.inverter,
+    suctionDia: setup.suctionDia, dischargeDia: setup.dischargeDia,
+    spawnedFor: recId, copiedFrom: setLabel(source),
+    createdBy: me.uid, createdAt: Date.now(), updatedAt: Date.now()
+  };
+  if (setup.curve) spawned.curve = setup.curve;
+  if (setup.curveSource) spawned.curveSource = setup.curveSource;
+  const rec = {
+    id: recId, projectId: project.id, type: 'perf', date: today(),
+    projectTitle: project.name || '', location: project.site || '', consultant: '', remarks: '',
+    pumpSetId: pumpId, offerCopy: true, copyFrom: sourceId,
+    points: setup.perf.points,
+    signatures: {
+      contractor: { name: me.name || '', company: COMPANY, date: today(), image: '' },
+      witness: { name: '', company: '', date: '', image: '' },
+      lap: { name: '', company: 'Lembaga Air Perak', date: '', image: '' }
+    },
+    createdBy: me.uid, createdAt: Date.now(), updatedAt: Date.now()
+  };
+  if (setup.perf.ratedFlow !== '' && setup.perf.ratedFlow != null) rec.ratedFlow = setup.perf.ratedFlow;
+  if (setup.perf.flowPercents) rec.flowPercents = setup.perf.flowPercents;
+  await put('pumpSets', spawned);
+  await put('records', rec);
+  scheduleSync();
+  go('#/t/' + rec.id);
+}
+async function applyCopyChoice(rec, sourceId) {
+  const spawned = await get('pumpSets', rec.pumpSetId);
+  if (!spawned || spawned.spawnedFor !== rec.id) return;
+  const keepNo = spawned.pumpNo || '';
+  const keepSerial = spawned.serial || '';
+  if (!sourceId) {
+    spawned.pump = { make: '', model: '', capacity: '', head: '' };
+    spawned.motor = { make: '', model: '', kW: '', maxAmp: '', fla: '', pf: '', eff: '', voltage: '', speed: '' };
+    spawned.inverter = { hz: '', eff: '' };
+    spawned.suctionDia = '';
+    spawned.dischargeDia = '';
+    delete spawned.curve;
+    delete spawned.curveSource;
+    delete spawned.media;
+    delete spawned.copiedFrom;
+    rec.points = C.emptyPoints();
+    delete rec.ratedFlow;
+    delete rec.flowPercents;
+    rec.copyFrom = '';
+  } else {
+    const source = await get('pumpSets', sourceId);
+    const perfs = live(await by('records', 'projectId', rec.projectId))
+      .filter(r => r.type === 'perf' && r.pumpSetId === sourceId && r.id !== rec.id)
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const setup = C.copyPumpSetup(source, perfs[0]);
+    spawned.pump = setup.pump;
+    spawned.motor = setup.motor;
+    spawned.inverter = setup.inverter;
+    spawned.suctionDia = setup.suctionDia;
+    spawned.dischargeDia = setup.dischargeDia;
+    if (setup.curve) spawned.curve = setup.curve; else delete spawned.curve;
+    if (setup.curveSource) spawned.curveSource = setup.curveSource; else delete spawned.curveSource;
+    delete spawned.media;
+    spawned.copiedFrom = setLabel(source);
+    rec.points = setup.perf.points;
+    if (setup.perf.ratedFlow !== '' && setup.perf.ratedFlow != null) rec.ratedFlow = setup.perf.ratedFlow;
+    else delete rec.ratedFlow;
+    if (setup.perf.flowPercents) rec.flowPercents = setup.perf.flowPercents;
+    else delete rec.flowPercents;
+    rec.copyFrom = sourceId;
+  }
+  spawned.pumpNo = keepNo;
+  spawned.serial = keepSerial;
+  spawned.updatedAt = Date.now();
+  rec.updatedAt = Date.now();
+  await put('pumpSets', spawned);
+  await put('records', rec);
+  scheduleSync();
+}
 async function newRecord(project, type, vibCount) {
   const sets = live(await by('pumpSets', 'projectId', project.id));
+  const prior = live(await by('records', 'projectId', project.id)).filter(r => r.pumpSetId);
+  if (type === 'perf' && prior.length && sets.length) {
+    await newPerfCopy(project, sets, prior);
+    return;
+  }
   const rec = {
     id: uid(), projectId: project.id, type: type, date: today(),
     projectTitle: project.name || '', location: project.site || '', consultant: '', remarks: '',
@@ -782,17 +874,25 @@ async function renderSet(projectId, setId, my) {
   (await all('files')).forEach(f => { if (f && f.ownerId === s.id) fileMap[f.id] = f; });
   const nest = (group, key, id, label, mode) =>
     '<div class="f"><label for="' + id + '">' + label + '</label><input class="in" id="' + id + '" data-g="' + group + '" data-gk="' + key + '" value="' + esc(s[group][key]) + '"' + (mode ? ' inputmode="decimal"' : '') + ' autocomplete="off"></div>';
+  const copied = s.copiedFrom ? ' copied' : '';
+  const copiedNote = s.copiedFrom ? '<p class="note" data-testid="copied-note">Copied from ' + esc(s.copiedFrom) + '</p>' : '';
   app.innerHTML = head('Pump set', true) + '<main>' +
-    '<div class="card"><h2>Pump</h2>' + scanBar('pump', s) + '<div class="grid">' +
+    '<div class="card"><h2>This unit</h2><div class="grid">' +
     field('pno', 'Pump no.', s.pumpNo, 'pumpNo') +
+    field('serial', 'Serial no.', s.serial, 'serial') +
+    '</div><p class="note">Pump number and serial are for this unit only.</p></div>' +
+    copiedNote +
+    '<div class="card' + copied + '"><h2>Pump</h2>' + scanBar('pump', s) + '<div class="grid">' +
     nest('pump', 'make', 'pmake', 'Make') + nest('pump', 'model', 'pmodel', 'Model') +
     nest('pump', 'capacity', 'pcap', 'Capacity (m3/h)', 1) + nest('pump', 'head', 'phead', 'Head (m)', 1) +
     '</div></div>' +
-    '<div class="card"><h2>Motor</h2>' + scanBar('motor', s) + '<div class="grid">' +
+    '<div class="card' + copied + '"><h2>Motor</h2>' + scanBar('motor', s) + '<div class="grid">' +
     nest('motor', 'make', 'mmake', 'Make') + nest('motor', 'model', 'mmodel', 'Model') +
-    nest('motor', 'kW', 'mkw', 'Power (kW)', 1) + nest('motor', 'maxAmp', 'mamp', 'Max amps', 1) +
+    nest('motor', 'kW', 'mkw', 'Power (kW)', 1) + nest('motor', 'voltage', 'mvolt', 'Voltage (V)', 1) +
+    nest('motor', 'fla', 'mfla', 'Full-load amps', 1) + nest('motor', 'maxAmp', 'mamp', 'Max amps', 1) +
+    nest('motor', 'speed', 'mspeed', 'Speed (rpm)', 1) +
     nest('motor', 'pf', 'mpf', 'Power factor', 1) + nest('motor', 'eff', 'meff', 'Efficiency', 1) +
-    '</div><p class="note">A motor nameplate scan can fill the power factor. Correct it if the plate shows another. Efficiency: enter 0.87 or 87. Both mean the same.</p></div>' +
+    '</div><p class="note">A motor nameplate scan uses the 50 Hz column at 415 V. Max amps is Imax. Full-load amps is FLA. Efficiency: enter 0.87 or 87. Both mean the same.</p></div>' +
     '<div class="card"><h2>Inverter and pipes</h2><div class="grid">' +
     nest('inverter', 'hz', 'ihz', 'Inverter Hz', 1) + nest('inverter', 'eff', 'ieff', 'Inverter efficiency', 1) +
     field('sd', 'Suction diameter (mm)', s.suctionDia, 'suctionDia', { mode: 'decimal' }) +
@@ -1029,13 +1129,26 @@ function perfBody(rec, sets) {
     inputPI(i, 'p2', 'Discharge P2 (m)', pt.p2) + inputPI(i, 'dh', 'H2 − H1 (m)', pt.dh) +
     inputPI(i, 'volts', 'Voltmeter (V)', pt.volts) + inputPI(i, 'amps', 'Ammeter (A)', pt.amps) +
     '</div></div>').join('');
-  return commonHead(rec) +
+  return copyPickerHtml(rec, sets) + commonHead(rec) +
     '<div class="card"><h2>Pump set</h2><select class="in" id="pumpPick" data-testid="pump-pick">' + setOptions(sets, rec.pumpSetId) + '</select>' +
     '<p class="note" id="spec" style="margin-top:8px">' + esc(specBlurb(set)) + '</p></div>' +
     '<div class="card" id="perfResultsCard" data-testid="live-results"><h2>Results</h2><div id="perfResults"></div></div>' +
     recoHtml(rec, set) +
     '<p class="note">Grey cells on the paper form are the measured values. Results use g = 9.81 for velocity head and water power. Only average flow is used. Min and max are recorded and not calculated. Target flow is the recommended test point, separate from the measured average.</p>' +
     cards;
+}
+function copyPickerHtml(rec, sets) {
+  if (!rec || !rec.offerCopy) return '';
+  const choices = (sets || []).filter(s => s && s.spawnedFor !== rec.id);
+  const opts = choices.map(s => '<option value="' + esc(s.id) + '"' + (s.id === rec.copyFrom ? ' selected' : '') + '>' + esc(setLabel(s)) + '</option>').join('');
+  const source = choices.find(s => s.id === rec.copyFrom);
+  const note = source
+    ? 'Copied from ' + setLabel(source) + '. Pump number, serial, readings, signatures and photos stay blank.'
+    : 'Start blank. Nothing is copied.';
+  return '<div class="card" data-testid="copy-from"><label for="copyFrom">Copy from</label>' +
+    '<select class="in" id="copyFrom" data-testid="copy-from-pick">' + opts +
+    '<option value=""' + (rec.copyFrom ? '' : ' selected') + '>Start blank</option></select>' +
+    '<p class="note" data-testid="copy-note">' + esc(note) + '</p></div>';
 }
 function inputPI(i, key, label, value, rec) {
   const id = 'pt' + i + '-' + key;
@@ -1120,6 +1233,8 @@ function wireTest(rec, sets) {
     queueSave('records', rec);
     drawReco(rec, sets);
   });
+  const copySel = $('#copyFrom');
+  if (copySel) copySel.onchange = () => { applyCopyChoice(rec, copySel.value).then(() => route(true)).catch(e => toast(e.message || 'Could not copy')); };
   const changeRated = $('#changeRated');
   if (changeRated) changeRated.onclick = () => {
     const box = $('#ratedEdit');
@@ -1233,12 +1348,15 @@ const PLATE_FIELDS = {
     ['motorBrand', 'motor', 'make', 'Make'],
     ['motorModel', 'motor', 'model', 'Model'],
     ['power', 'motor', 'kW', 'Power (kW)'],
-    ['ratedA', 'motor', 'maxAmp', 'Max amps'],
+    ['ratedV', 'motor', 'voltage', 'Voltage (V)'],
+    ['fla', 'motor', 'fla', 'Full-load amps'],
+    ['imax', 'motor', 'maxAmp', 'Max amps'],
+    ['rpm', 'motor', 'speed', 'Speed (rpm)'],
     ['motorEff', 'motor', 'eff', 'Efficiency (%)'],
     ['powerFactor', 'motor', 'pf', 'Power factor']
   ]
 };
-const PLATE_EXTRA = [['rpm', 'Speed'], ['pole', 'Poles'], ['ratedV', 'Voltage']];
+const PLATE_EXTRA = [['pole', 'Poles'], ['hz', 'Hz']];
 
 function shrink(fileOrBlob, edge, q) {
   const url = URL.createObjectURL(fileOrBlob);
@@ -1632,10 +1750,7 @@ async function readNameplate(set, kind) {
       preview = URL.createObjectURL(shrunk.blob);
     }
     const data = await cloud.call('readNameplate', { kind: kind, images: images }) || {};
-    if (kind === 'motor') {
-      const picked = C.selectPowerFactor(data.powerFactor, data.ratedV, 50);
-      data.powerFactor = picked == null ? null : String(picked);
-    }
+    if (kind === 'motor') Object.assign(data, C.normalizeMotorPlate(data));
     if (!o.isConnected) { URL.revokeObjectURL(preview); return; }
     const fields = PLATE_FIELDS[kind];
     const extras = kind === 'motor' ? PLATE_EXTRA.filter(([k]) => !blank(data[k])).map(([k, label]) => label + ' ' + data[k]) : [];
