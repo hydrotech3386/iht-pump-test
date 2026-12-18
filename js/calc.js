@@ -365,6 +365,197 @@
     return scored;
   }
 
+  /* A blank inverter efficiency is a pump with no inverter, so it must not
+     wipe out input power. A typed efficiency is still applied. */
+  function resolvePerformanceSpec(spec) {
+    spec = spec || {};
+    if (asFraction(spec.inverterEff) === null) return Object.assign({}, spec, { inverterEff: 1 });
+    return spec;
+  }
+
+  function strictPf(n) {
+    const x = typeof n === 'number' ? n : parseFloat(n);
+    if (!Number.isFinite(x) || x < 0.5 || x > 1) return null;
+    return Math.round(x * 1000) / 1000;
+  }
+
+  function parsePfEntry(text) {
+    const found = [];
+    const re = /(\d+(?:[.,]\d+)?)\s*(%)?/g;
+    let m;
+    const src = String(text);
+    while ((m = re.exec(src))) {
+      const x = parseFloat(m[1].replace(',', '.'));
+      const pf = m[2] === '%' ? strictPf(x / 100) : strictPf(x);
+      if (pf !== null) found.push(pf);
+    }
+    if (!found.length && /^\s*\d+(?:[.,]\d+)?\s*%?\s*$/.test(src)) {
+      const x = parseFloat(src.replace(',', '.'));
+      const pf = x > 1 && x <= 100 ? strictPf(x / 100) : strictPf(x);
+      if (pf !== null) found.push(pf);
+    }
+    if (!found.length) return null;
+    const volt = src.match(/(\d+(?:\.\d+)?)\s*v\b/i);
+    const hz = src.match(/(\d+(?:\.\d+)?)\s*hz\b/i);
+    return {
+      pf: found[0],
+      volt: volt ? parseFloat(volt[1]) : null,
+      hz: hz ? parseFloat(hz[1]) : null
+    };
+  }
+
+  /* One power factor from a nameplate reading. Several values (50/60 Hz or
+     different voltages) prefer the scanned voltage, then the scanned
+     frequency, then the first value that sits between 0.5 and 1. */
+  function selectPowerFactor(raw, voltage, frequencyHz) {
+    if (raw == null) return null;
+    if (typeof raw === 'number') return strictPf(raw);
+    const text = String(raw).trim();
+    if (!text) return null;
+    const chunks = text.split(/\s*;\s*|\n+/);
+    const entries = [];
+    chunks.forEach(function (chunk) {
+      const slash = chunk.split(/\s*\/\s*/);
+      if (slash.length > 1 && slash.every(function (part) { return parsePfEntry(part); })) {
+        slash.forEach(function (part) { entries.push(parsePfEntry(part)); });
+      } else {
+        const one = parsePfEntry(chunk);
+        if (one) entries.push(one);
+      }
+    });
+    if (!entries.length) return null;
+    const volt = num(voltage);
+    const freq = num(frequencyHz);
+    function score(entry) {
+      let s = 0;
+      if (volt !== null && entry.volt !== null) {
+        const d = Math.abs(entry.volt - volt);
+        if (d < 1) s += 100;
+        else if (d <= 20) s += 50;
+        else s -= 10;
+      }
+      if (freq !== null && entry.hz !== null) {
+        if (Math.abs(entry.hz - freq) < 1) s += 40;
+        else s -= 20;
+      }
+      return s;
+    }
+    let best = entries[0];
+    let bestScore = score(entries[0]);
+    for (let i = 1; i < entries.length; i++) {
+      const sc = score(entries[i]);
+      if (sc > bestScore && sc > 0) { best = entries[i]; bestScore = sc; }
+    }
+    return best.pf;
+  }
+
+  const PERF_COLUMNS = [
+    { key: 'n', label: 'No.', keyView: true },
+    { key: 'min', label: 'Min', meas: true },
+    { key: 'max', label: 'Max', meas: true },
+    { key: 'avg', label: 'Avg', keyLabel: 'Flow', keyView: true, meas: true },
+    { key: 'p1', label: 'P1 (m)', meas: true },
+    { key: 'p2', label: 'P2 (m)', meas: true },
+    { key: 'dp', label: 'P2-P1' },
+    { key: 'dh', label: 'H2-H1', meas: true },
+    { key: 'v1', label: 'V1 m/s' },
+    { key: 'v2', label: 'V2 m/s' },
+    { key: 'vh', label: 'Vel. head' },
+    { key: 'head', label: 'Total head', keyLabel: 'Head', keyView: true },
+    { key: 'volts', label: 'Volt', meas: true },
+    { key: 'amps', label: 'Amp', keyView: true, meas: true },
+    { key: 'water', label: 'Water kW', keyView: true },
+    { key: 'input', label: 'Input kW', keyView: true },
+    { key: 'overall', label: 'Overall' },
+    { key: 'pump', label: 'Pump eff', keyView: true }
+  ];
+
+  function perfText(v) {
+    if (v === null || v === undefined) return '';
+    return String(v).trim();
+  }
+  function perfFixed(n, d) {
+    if (n === null || n === undefined || Number.isNaN(n)) return '';
+    return Number(n).toFixed(d);
+  }
+  function perfPct(n) {
+    if (n === null || n === undefined || Number.isNaN(n)) return '';
+    return (n * 100).toFixed(1) + '%';
+  }
+  function perfCell(key, pdf, hints) {
+    const hint = hints[key];
+    return { key: key, pdf: pdf, live: hint ? hint : (pdf === '' ? '—' : pdf) };
+  }
+
+  /* The PDF performance table and the phone preview. pdf is blank when a
+     figure cannot be computed; live says what is missing when the row
+     already has the readings and a pump-set value is the gap. */
+  function performanceTable(points, spec, ratedFlow) {
+    spec = spec || {};
+    const pf = asFraction(spec.motorPf);
+    const motorEff = asFraction(spec.motorEff);
+    const diaMissing = num(spec.suctionDia) === null || num(spec.suctionDia) <= 0
+      || num(spec.dischargeDia) === null || num(spec.dischargeDia) <= 0;
+    const used = resolvePerformanceSpec(spec);
+    const rated = num(ratedFlow);
+    let dutyIdx = -1;
+    if (rated !== null) {
+      let best = Infinity;
+      (points || []).forEach(function (pt, i) {
+        const q = num(pt && pt.flowAvg);
+        if (q === null) return;
+        const d = Math.abs(q - rated);
+        if (d < best) { best = d; dutyIdx = i; }
+      });
+    }
+    const rows = (points || []).map(function (pt, i) {
+      pt = pt || {};
+      const r = calcPoint(pt, used);
+      const q = num(pt.flowAvg);
+      const p1 = num(pt.p1);
+      const p2 = num(pt.p2);
+      const dh = num(pt.dh);
+      const volts = num(pt.volts);
+      const amps = num(pt.amps);
+      const hints = {};
+      if (q !== null && diaMissing) {
+        hints.v1 = hints.v2 = hints.vh = 'enter pipe dia';
+        if (p1 !== null && p2 !== null && dh !== null) hints.head = hints.water = 'enter pipe dia';
+      }
+      if (volts !== null && amps !== null && pf === null) {
+        hints.input = 'enter PF';
+        if (r.water !== null) hints.overall = 'enter PF';
+        hints.pump = 'enter PF';
+      } else if (r.overall !== null && motorEff === null) {
+        hints.pump = 'enter motor eff';
+      }
+      return {
+        duty: i === dutyIdx,
+        cells: [
+          perfCell('n', perfText(pt.n), hints),
+          perfCell('min', perfText(pt.flowMin), hints),
+          perfCell('max', perfText(pt.flowMax), hints),
+          perfCell('avg', perfText(pt.flowAvg), hints),
+          perfCell('p1', perfText(pt.p1), hints),
+          perfCell('p2', perfText(pt.p2), hints),
+          perfCell('dp', perfFixed(r.dp, 2), hints),
+          perfCell('dh', perfText(pt.dh), hints),
+          perfCell('v1', perfFixed(r.v1, 2), hints),
+          perfCell('v2', perfFixed(r.v2, 2), hints),
+          perfCell('vh', perfFixed(r.vh, 2), hints),
+          perfCell('head', perfFixed(r.head, 2), hints),
+          perfCell('volts', perfText(pt.volts), hints),
+          perfCell('amps', perfText(pt.amps), hints),
+          perfCell('water', perfFixed(r.water, 3), hints),
+          perfCell('input', perfFixed(r.input, 3), hints),
+          perfCell('overall', perfPct(r.overall), hints),
+          perfCell('pump', perfPct(r.pump), hints)
+        ]
+      };
+    });
+    return { columns: PERF_COLUMNS, rows: rows };
+  }
+
   function videoProblem(size, durationSec) {
     if (typeof size === 'number' && size > VIDEO_MAX_BYTES) {
       return 'This video is over 100 MB (' + (size / 1048576).toFixed(0) + ' MB). Record a shorter clip.';
@@ -388,6 +579,9 @@
     pipeAreaM2: pipeAreaM2,
     velocity: velocity,
     calcPoint: calcPoint,
+    resolvePerformanceSpec: resolvePerformanceSpec,
+    selectPowerFactor: selectPowerFactor,
+    performanceTable: performanceTable,
     velocityHeadSheet: velocityHeadSheet,
     overAlign: overAlign,
     overTemp: overTemp,

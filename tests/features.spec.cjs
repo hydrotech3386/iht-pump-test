@@ -145,6 +145,18 @@ test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => 
   await expect(page.locator('#meff')).toHaveValue('90');
   await expect(page.locator('#mpf')).toHaveValue('0.91');
 
+  await page.evaluate(() => {
+    window.__iht.stub('readNameplate', () => ({
+      powerFactor: '0.86 at 400 V 50 Hz; 0.82 at 380 V 60 Hz',
+      ratedV: 400,
+      notes: ''
+    }));
+  });
+  await page.getByTestId('read-again-motor').click();
+  await expect(page.getByTestId('ai-powerFactor')).toHaveValue('0.86');
+  await page.getByTestId('ai-apply').click();
+  await expect(page.locator('#mpf')).toHaveValue('0.86');
+
   const plateCalls = await page.evaluate(() => window.__iht.calls().filter(c => c.name === 'readNameplate'));
   expect(plateCalls.some(c => c.data.kind === 'pump')).toBe(true);
   expect(plateCalls.some(c => c.data.kind === 'motor')).toBe(true);
