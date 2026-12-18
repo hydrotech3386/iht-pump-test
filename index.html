@@ -35,6 +35,7 @@ header{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:2px
 .hbtn{flex:none;min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:none;font-size:13px;font-weight:600}
 main{padding:12px;padding-bottom:calc(28px + env(safe-area-inset-bottom));max-width:720px;margin:0 auto}
 .card{background:var(--card);border-radius:var(--r);padding:14px;margin-bottom:12px}
+.card.copied{box-shadow:inset 3px 0 0 rgba(255,180,84,.85)}
 .card>h2{font-size:15px;font-weight:700;margin-bottom:12px;display:flex;align-items:center;gap:8px}
 .card>h2::before{content:"";width:4px;height:16px;border-radius:2px;background:var(--red)}
 .note{font-size:13px;color:var(--muted)}
@@ -103,6 +104,9 @@ label.btn input,.pick input{position:absolute;inset:0;opacity:0;width:100%;heigh
 .overlay .cap{padding:12px 14px;font-weight:600}
 .overlay .pic{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
 .overlay img,.overlay video{max-width:100%;max-height:100%}
+.overlay iframe{width:100%;height:100%;border:0;background:#fff}
+.unitpick{display:flex;flex-direction:column;gap:8px}
+.unitpick .btn{text-align:left}
 .overlay .acts{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 12px}
 .reco-row{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
 .reco-row span{flex:none;white-space:nowrap}
@@ -267,6 +271,7 @@ function createMemoryCloud(seed, documents) {
       const f = this.files[path];
       return f && f.blob ? f.blob : null;
     },
+    async fileUrl() { return ''; },
     async call(name, payload) {
       if (!this.online) { const e = new Error('offline'); e.code = 'unavailable'; throw e; }
       this.calls.push({ name: name, data: payload });
@@ -326,6 +331,7 @@ function createFirebaseCloud() {
       if (!res.ok) throw new Error('Could not download the file');
       return await res.blob();
     },
+    async fileUrl(path) { return await fst.ref(path).getDownloadURL(); },
     async call(name, payload) {
       const fn = firebase.app().functions('asia-southeast1').httpsCallable(name, { timeout: 120000 });
       const res = await fn(payload);
@@ -666,16 +672,31 @@ function statusOf(rec) {
 }
 function setLabel(s) {
   if (!s) return 'Pump set';
-  const bits = ['Pump ' + (s.pumpNo || '?')];
-  if (s.pump && s.pump.make) bits.push(s.pump.make);
-  if (s.pump && s.pump.model) bits.push(s.pump.model);
-  return bits.join(' · ');
+  const name = [s.pump && s.pump.make, s.pump && s.pump.model].filter(Boolean);
+  const q = parseInt(s.qty, 10);
+  if (q > 1) return [q + ' pumps'].concat(name).join(' · ');
+  const no = q === 1 ? '1' : (s.pumpNo || '?');
+  return ['Pump ' + no].concat(name).join(' · ');
+}
+function unitPhrase(set, no) {
+  if (!set) return no ? ('Pump ' + no) : '';
+  const q = parseInt(set.qty, 10);
+  const n = (no != null && String(no) !== '') ? String(no) : (q >= 1 ? '1' : String(set.pumpNo || ''));
+  if (!n) return '';
+  if (q > 1) return 'Pump ' + n + ' of ' + q;
+  return 'Pump ' + n;
+}
+function splitUnit(value) {
+  const raw = String(value || '');
+  const i = raw.indexOf('|');
+  if (i < 0) return { setId: raw, no: '1' };
+  return { setId: raw.slice(0, i), no: raw.slice(i + 1) || '1' };
 }
 
 async function renderProject(id, my) {
   const p = await get('projects', id);
   if (!p) { location.replace('#/'); return; }
-  const sets = live(await by('pumpSets', 'projectId', id)).sort((a, b) => String(a.pumpNo).localeCompare(String(b.pumpNo), undefined, { numeric: true }));
+  const sets = live(await by('pumpSets', 'projectId', id)).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0) || String(a.pumpNo).localeCompare(String(b.pumpNo), undefined, { numeric: true }));
   const tests = live(await by('records', 'projectId', id)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   if (my !== routeToken) return;
   cur = { project: p };
@@ -690,8 +711,11 @@ async function renderProject(id, my) {
     '<div class="list">' + (tests.map(r => {
       const st = statusOf(r);
       const set = sets.find(s => s.id === r.pumpSetId);
+      const who = !set
+        ? (r.type === 'earth' ? ((r.rows || []).length + ' points') : '')
+        : (r.type === 'vib' ? ((r.pumps || []).length + ' pumps') : unitPhrase(set, r.pumpNo));
       return '<div class="item"><button class="main" data-test="' + esc(r.id) + '"><div class="t">' + esc(TYPE_LABEL[r.type] || r.type) + '</div><div class="s">' +
-        esc([dmy(r.date), set ? 'Pump ' + (set.pumpNo || '') : (r.type === 'earth' ? (r.rows || []).length + ' points' : '')].filter(Boolean).join(' · ')) +
+        esc([dmy(r.date), who].filter(Boolean).join(' · ')) +
         '</div><span class="pill ' + st.c + '">' + st.t + '</span></button></div>';
     }).join('') || '<div class="empty">No tests yet.</div>') + '</div>' +
     '<div class="grid"><button class="btn" id="nperf" data-testid="new-perf">+ Performance</button><button class="btn" id="nalign" data-testid="new-align">+ Alignment</button>' +
@@ -717,9 +741,9 @@ async function renderProject(id, my) {
 
 async function newSet(project) {
   const s = {
-    id: uid(), projectId: project.id, pumpNo: '',
+    id: uid(), projectId: project.id, pumpNo: '1', qty: '1',
     pump: { make: '', model: '', capacity: '', head: '' },
-    motor: { make: '', model: '', kW: '', maxAmp: '', pf: '', eff: '' },
+    motor: { make: '', model: '', kW: '', maxAmp: '', fla: '', pf: '', eff: '', voltage: '', speed: '' },
     inverter: { hz: '', eff: '' },
     suctionDia: '', dischargeDia: '',
     createdBy: me.uid, createdAt: Date.now(), updatedAt: Date.now()
@@ -734,6 +758,8 @@ async function newRecord(project, type, vibCount) {
     id: uid(), projectId: project.id, type: type, date: today(),
     projectTitle: project.name || '', location: project.site || '', consultant: '', remarks: '',
     pumpSetId: sets[0] ? sets[0].id : '',
+    pumpNo: '1',
+    serial: '',
     signatures: {
       contractor: { name: me.name || '', company: COMPANY, date: today(), image: '' },
       witness: { name: '', company: '', date: '', image: '' },
@@ -741,7 +767,17 @@ async function newRecord(project, type, vibCount) {
     },
     createdBy: me.uid, createdAt: Date.now(), updatedAt: Date.now()
   };
-  if (type === 'perf') rec.points = C.emptyPoints();
+  if (type === 'perf') {
+    const prev = live(await by('records', 'projectId', project.id))
+      .filter(r => r.type === 'perf' && r.pumpSetId === rec.pumpSetId)
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
+    if (prev) {
+      const setup = C.copyPumpSetup(null, prev);
+      rec.points = setup.perf.points;
+      if (setup.perf.ratedFlow !== '' && setup.perf.ratedFlow != null) rec.ratedFlow = setup.perf.ratedFlow;
+      if (setup.perf.flowPercents) rec.flowPercents = setup.perf.flowPercents;
+    } else rec.points = C.emptyPoints();
+  }
   if (type === 'align') {
     const blank = () => ({ A: { top: '', side: '' }, B: { top: '', side: '' }, C: { top: '', side: '' }, D: { top: '', side: '' } });
     rec.parallel = blank(); rec.angular = blank();
@@ -782,17 +818,24 @@ async function renderSet(projectId, setId, my) {
   (await all('files')).forEach(f => { if (f && f.ownerId === s.id) fileMap[f.id] = f; });
   const nest = (group, key, id, label, mode) =>
     '<div class="f"><label for="' + id + '">' + label + '</label><input class="in" id="' + id + '" data-g="' + group + '" data-gk="' + key + '" value="' + esc(s[group][key]) + '"' + (mode ? ' inputmode="decimal"' : '') + ' autocomplete="off"></div>';
+  if (typeof s.pumpNo !== 'string' || !s.pumpNo) s.pumpNo = '1';
+  const copied = s.copiedFrom ? ' copied' : '';
+  const copiedNote = s.copiedFrom ? '<p class="note" data-testid="copied-note">Copied from ' + esc(s.copiedFrom) + '</p>' : '';
   app.innerHTML = head('Pump set', true) + '<main>' +
-    '<div class="card"><h2>Pump</h2>' + scanBar('pump', s) + '<div class="grid">' +
-    field('pno', 'Pump no.', s.pumpNo, 'pumpNo') +
+    copiedNote +
+    '<div class="card' + copied + '"><h2>Pump</h2>' + scanBar('pump', s) +
+    '<div class="f" style="margin-bottom:12px"><label for="qty">Qty of pumps</label><input class="in" id="qty" data-testid="pump-qty" type="number" min="1" inputmode="numeric" value="' + esc(s.qty || '1') + '" autocomplete="off"></div>' +
+    '<div class="grid">' +
     nest('pump', 'make', 'pmake', 'Make') + nest('pump', 'model', 'pmodel', 'Model') +
     nest('pump', 'capacity', 'pcap', 'Capacity (m3/h)', 1) + nest('pump', 'head', 'phead', 'Head (m)', 1) +
-    '</div></div>' +
-    '<div class="card"><h2>Motor</h2>' + scanBar('motor', s) + '<div class="grid">' +
+    '</div><p class="note">These details are shared. Pumps are numbered 1 to this quantity. A test picks one pump, for example Pump 2 of 3, and its serial is filled in then.</p></div>' +
+    '<div class="card' + copied + '"><h2>Motor</h2>' + scanBar('motor', s) + '<div class="grid">' +
     nest('motor', 'make', 'mmake', 'Make') + nest('motor', 'model', 'mmodel', 'Model') +
-    nest('motor', 'kW', 'mkw', 'Power (kW)', 1) + nest('motor', 'maxAmp', 'mamp', 'Max amps', 1) +
+    nest('motor', 'kW', 'mkw', 'Power (kW)', 1) + nest('motor', 'voltage', 'mvolt', 'Voltage (V)', 1) +
+    nest('motor', 'fla', 'mfla', 'Full-load amps', 1) + nest('motor', 'maxAmp', 'mamp', 'Max amps', 1) +
+    nest('motor', 'speed', 'mspeed', 'Speed (rpm)', 1) +
     nest('motor', 'pf', 'mpf', 'Power factor', 1) + nest('motor', 'eff', 'meff', 'Efficiency', 1) +
-    '</div><p class="note">A motor nameplate scan can fill the power factor. Correct it if the plate shows another. Efficiency: enter 0.87 or 87. Both mean the same.</p></div>' +
+    '</div><p class="note">A motor nameplate scan uses the 50 Hz column at 415 V. Max amps is Imax. Full-load amps is FLA. Efficiency: enter 0.87 or 87. Both mean the same.</p></div>' +
     '<div class="card"><h2>Inverter and pipes</h2><div class="grid">' +
     nest('inverter', 'hz', 'ihz', 'Inverter Hz', 1) + nest('inverter', 'eff', 'ieff', 'Inverter efficiency', 1) +
     field('sd', 'Suction diameter (mm)', s.suctionDia, 'suctionDia', { mode: 'decimal' }) +
@@ -802,6 +845,17 @@ async function renderSet(projectId, setId, my) {
     '<button class="btn danger" id="delSet">Delete this pump set</button></main>';
   $('#bk').onclick = () => go('#/p/' + projectId);
   bindKeys(s, 'pumpSets');
+  const qty = $('#qty');
+  if (qty) {
+    qty.oninput = () => {
+      const n = parseInt(qty.value, 10);
+      if (!(n >= 1)) return;
+      s.qty = String(n);
+      if (!s.pumpNo) s.pumpNo = '1';
+      queueSave('pumpSets', s);
+    };
+    qty.onblur = () => { qty.value = s.qty || '1'; };
+  }
   app.querySelectorAll('[data-g]').forEach(el => {
     el.oninput = () => { s[el.dataset.g][el.dataset.gk] = el.value; queueSave('pumpSets', s); };
   });
@@ -825,8 +879,28 @@ async function renderSet(projectId, setId, my) {
 }
 
 /* ---------- Tests ---------- */
-function setOptions(sets, selected) {
-  return sets.map(s => '<option value="' + esc(s.id) + '"' + (s.id === selected ? ' selected' : '') + '>' + esc(setLabel(s)) + '</option>').join('') || '<option value="">No pump set</option>';
+function unitChoices(sets, selectedSetId, selectedNo, pumpIndex) {
+  const buttons = [];
+  (sets || []).forEach(s => {
+    const units = C.pumpUnits(s);
+    const q = parseInt(s.qty, 10);
+    const name = [s.pump && s.pump.make, s.pump && s.pump.model].filter(Boolean).join(' ');
+    const want = s.id === selectedSetId
+      ? String(selectedNo || (q >= 1 ? '1' : (s.pumpNo || units[0] || '1')))
+      : null;
+    units.forEach(no => {
+      const label = q > 1
+        ? ('Pump ' + no + ' of ' + q + (name ? ' · ' + name : ''))
+        : ('Pump ' + no + (name ? ' · ' + name : ''));
+      const on = want === String(no);
+      const extra = pumpIndex == null ? '' : ' data-pump-set="' + pumpIndex + '"';
+      buttons.push('<button type="button" class="btn' + (on ? ' primary' : '') + '" data-unit="' + esc(s.id + '|' + no) + '"' + extra +
+        ' aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(label) + '</button>');
+    });
+  });
+  if (!buttons.length) return '<p class="note">No pump set</p>';
+  const id = pumpIndex == null ? ' id="pumpPick"' : '';
+  return '<div class="unitpick"' + id + ' data-testid="pump-pick">' + buttons.join('') + '</div>';
 }
 function specFrom(s) {
   s = s || {};
@@ -1030,7 +1104,9 @@ function perfBody(rec, sets) {
     inputPI(i, 'volts', 'Voltmeter (V)', pt.volts) + inputPI(i, 'amps', 'Ammeter (A)', pt.amps) +
     '</div></div>').join('');
   return commonHead(rec) +
-    '<div class="card"><h2>Pump set</h2><select class="in" id="pumpPick" data-testid="pump-pick">' + setOptions(sets, rec.pumpSetId) + '</select>' +
+    '<div class="card"><h2>This pump</h2>' + unitChoices(sets, rec.pumpSetId, rec.pumpNo) +
+    field('unitSerial', 'Serial no.', rec.serial || '', 'serial', { test: 'unit-serial', full: true }) +
+    '<p class="note">Serial is for this pump only. The make, motor and curve stay on the pump set.</p>' +
     '<p class="note" id="spec" style="margin-top:8px">' + esc(specBlurb(set)) + '</p></div>' +
     '<div class="card" id="perfResultsCard" data-testid="live-results"><h2>Results</h2><div id="perfResults"></div></div>' +
     recoHtml(rec, set) +
@@ -1058,7 +1134,9 @@ function alignBody(rec, sets) {
         '<input class="in' + (C.overAlign(cell.side) ? ' bad' : '') + '" data-axis="' + name + '" data-pt="' + pt + '" data-side="side" value="' + esc(cell.side) + '" inputmode="decimal"></div></div>';
     }).join('') + '</div>';
   return commonHead(rec) +
-    '<div class="card"><h2>Pump set</h2><select class="in" id="pumpPick">' + setOptions(sets, rec.pumpSetId) + '</select></div>' +
+    '<div class="card"><h2>This pump</h2>' + unitChoices(sets, rec.pumpSetId, rec.pumpNo) +
+    field('unitSerial', 'Serial no.', rec.serial || '', 'serial', { full: true }) +
+    '</div>' +
     axis('parallel', 'Parallel alignment') + axis('angular', 'Angular alignment') +
     '<div class="card"><h2>Procedure</h2><p class="note">Parallel: dial gauge arrangement as in the sketch, rotate the coupling 360° and record A, B, C and D. Angular: insert the pin and bush, bring the pump and motor together, and record the same four points. Each point has a Top reading and a Side reading.</p></div>';
 }
@@ -1072,7 +1150,8 @@ function vibBody(rec, sets) {
         (part.temp ? '<div class="f"><label>Bearing temp (°C) below 70</label><input class="in' + (C.overTemp(cell.temp) ? ' bad' : '') + '" data-pump="' + pi + '" data-part="' + i + '" data-axis="temp" value="' + esc(cell.temp) + '" inputmode="decimal"></div>' : '<div class="f"><label>Bearing temp</label><div class="in" style="display:flex;align-items:center">—</div></div>') +
         '</div></div>';
     }).join('');
-    return '<div class="grp">Pump ' + (pi + 1) + '</div><div class="card"><h2>Pump set</h2><select class="in" data-pump-set="' + pi + '">' + setOptions(sets, pump.pumpSetId) + '</select>' +
+    return '<div class="grp">Pump ' + (pi + 1) + '</div><div class="card"><h2>This pump</h2>' + unitChoices(sets, pump.pumpSetId, pump.pumpNo, pi) +
+      '<div class="f" style="margin-top:12px"><label>Serial no.</label><input class="in" data-pump-serial="' + pi + '" value="' + esc(pump.serial || '') + '" autocomplete="off"></div>' +
       '<div class="f" style="margin-top:12px"><label>Noise (dB, 1 m from the pump set)</label><input class="in" data-noise="' + pi + '" value="' + esc(pump.noise) + '" inputmode="decimal"></div></div>' + parts;
   }).join('');
   return commonHead(rec) +
@@ -1101,14 +1180,25 @@ function earthBody(rec) {
 }
 
 function wireTest(rec, sets) {
-  const pick = $('#pumpPick');
-  if (pick) pick.onchange = () => {
-    rec.pumpSetId = pick.value;
+  const markUnit = (btn) => {
+    const group = btn.parentElement;
+    if (!group) return;
+    group.querySelectorAll('[data-unit]').forEach(b => {
+      const on = b === btn;
+      b.classList.toggle('primary', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  };
+  app.querySelectorAll('#pumpPick [data-unit]').forEach(btn => btn.onclick = () => {
+    const u = splitUnit(btn.dataset.unit);
+    rec.pumpSetId = u.setId;
+    rec.pumpNo = u.no;
+    markUnit(btn);
     queueSave('records', rec);
     const spec = $('#spec');
     if (spec) spec.textContent = specBlurb(sets.find(s => s.id === rec.pumpSetId));
     if (rec.type === 'perf') { refreshCalcs(rec, sets); drawReco(rec, sets); }
-  };
+  });
   const ratedEl = $('#ratedFlow');
   if (ratedEl) ratedEl.oninput = () => {
     rec.ratedFlow = ratedEl.value;
@@ -1148,8 +1238,16 @@ function wireTest(rec, sets) {
     el.classList.toggle('bad', C.overAlign(el.value));
     queueSave('records', rec);
   });
-  app.querySelectorAll('[data-pump-set]').forEach(el => el.onchange = () => {
-    rec.pumps[+el.dataset.pumpSet].pumpSetId = el.value;
+  app.querySelectorAll('[data-pump-set]').forEach(el => el.onclick = () => {
+    const u = splitUnit(el.dataset.unit);
+    const pump = rec.pumps[+el.dataset.pumpSet];
+    pump.pumpSetId = u.setId;
+    pump.pumpNo = u.no;
+    markUnit(el);
+    queueSave('records', rec);
+  });
+  app.querySelectorAll('[data-pump-serial]').forEach(el => el.oninput = () => {
+    rec.pumps[+el.dataset.pumpSerial].serial = el.value;
     queueSave('records', rec);
   });
   app.querySelectorAll('[data-noise]').forEach(el => el.oninput = () => {
@@ -1233,12 +1331,15 @@ const PLATE_FIELDS = {
     ['motorBrand', 'motor', 'make', 'Make'],
     ['motorModel', 'motor', 'model', 'Model'],
     ['power', 'motor', 'kW', 'Power (kW)'],
-    ['ratedA', 'motor', 'maxAmp', 'Max amps'],
+    ['ratedV', 'motor', 'voltage', 'Voltage (V)'],
+    ['fla', 'motor', 'fla', 'Full-load amps'],
+    ['imax', 'motor', 'maxAmp', 'Max amps'],
+    ['rpm', 'motor', 'speed', 'Speed (rpm)'],
     ['motorEff', 'motor', 'eff', 'Efficiency (%)'],
     ['powerFactor', 'motor', 'pf', 'Power factor']
   ]
 };
-const PLATE_EXTRA = [['rpm', 'Speed'], ['pole', 'Poles'], ['ratedV', 'Voltage']];
+const PLATE_EXTRA = [['pole', 'Poles'], ['hz', 'Hz']];
 
 function shrink(fileOrBlob, edge, q) {
   const url = URL.createObjectURL(fileOrBlob);
@@ -1632,10 +1733,7 @@ async function readNameplate(set, kind) {
       preview = URL.createObjectURL(shrunk.blob);
     }
     const data = await cloud.call('readNameplate', { kind: kind, images: images }) || {};
-    if (kind === 'motor') {
-      const picked = C.selectPowerFactor(data.powerFactor, data.ratedV, 50);
-      data.powerFactor = picked == null ? null : String(picked);
-    }
+    if (kind === 'motor') Object.assign(data, C.normalizeMotorPlate(data));
     if (!o.isConnected) { URL.revokeObjectURL(preview); return; }
     const fields = PLATE_FIELDS[kind];
     const extras = kind === 'motor' ? PLATE_EXTRA.filter(([k]) => !blank(data[k])).map(([k, label]) => label + ' ' + data[k]) : [];
@@ -1810,7 +1908,8 @@ function curveCard(s) {
     '<p class="note">Import a PDF or photo from this project in Project Management, or upload one. Read curve saves five test flows. The reader needs signal.</p>' +
     '<button class="btn" type="button" id="importCurve" data-testid="curve-import">Import from project</button>' +
     '<label class="btn ghost">Upload curve<input type="file" accept="application/pdf,image/*" id="curveFile" data-testid="curve-upload"></label>' +
-    (src ? '<p class="note" data-testid="curve-file">Attached: ' + esc(src.name || src.storagePath) + '</p>' : '') +
+    (src ? '<p class="note" data-testid="curve-file">Attached: ' + esc(src.name || src.storagePath) + '</p>' +
+      '<button class="btn" type="button" id="viewCurve" data-testid="view-curve">View curve</button>' : '') +
     '<button class="btn primary" type="button" id="readCurve" data-testid="curve-read">Read curve</button></div>';
 }
 function pointEditor(points, start) {
@@ -1957,9 +2056,45 @@ async function onCurveFile(set, file) {
   await route(true);
   if (!online) toast('Curve saved on this phone. It uploads when there is signal. Then tap Read curve.');
 }
+async function viewCurveFile(set) {
+  const src = activeCurveSource(set);
+  if (!src || !src.storagePath) return;
+  let remote = '';
+  if (online && cloud.fileUrl) {
+    try { remote = await cloud.fileUrl(src.storagePath) || ''; } catch (e) { remote = ''; }
+  }
+  if (remote) {
+    const opened = window.open(remote, '_blank', 'noopener');
+    if (opened) return;
+  }
+  let blob = null;
+  if (src.mediaId) {
+    const f = await get('files', src.mediaId);
+    if (f && f.blob) blob = f.blob;
+  }
+  if (!blob) {
+    try { blob = await cloud.download(src.storagePath); } catch (e) { blob = null; }
+  }
+  const url = blob ? URL.createObjectURL(blob) : '';
+  const pdf = /pdf/i.test(src.type || '') || /\.pdf$/i.test(src.name || src.storagePath || '');
+  const o = document.createElement('div');
+  o.className = 'overlay';
+  o.dataset.testid = 'curve-viewer';
+  const visual = !url
+    ? '<p class="note">This curve file is not on this phone yet. Open it again when you have signal.</p>'
+    : (pdf
+      ? '<iframe src="' + url + '" title="Pump curve" data-testid="curve-frame"></iframe>'
+      : '<img src="' + url + '" alt="' + esc(src.name || 'Pump curve') + '" data-testid="curve-image">');
+  o.innerHTML = '<div class="cap">' + esc(src.name || 'Pump curve') + '</div><div class="pic">' + visual +
+    '</div><div class="acts"><button class="btn" id="cvClose" type="button">Close</button></div>';
+  document.body.append(o);
+  $('#cvClose', o).onclick = () => { if (url) URL.revokeObjectURL(url); o.remove(); };
+}
 function wireCurve(set) {
   const imp = $('#importCurve');
   if (imp) imp.onclick = () => importCurve(set);
+  const view = $('#viewCurve');
+  if (view) view.onclick = () => viewCurveFile(cur.set || set);
   const file = $('#curveFile');
   if (file) file.onchange = () => {
     const f = file.files && file.files[0];

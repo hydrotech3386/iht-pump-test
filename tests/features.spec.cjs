@@ -63,7 +63,6 @@ test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => 
   await page.goto('/?e2e=1&fresh=1');
   await page.getByRole('button', { name: /Taman Mawar Tank/ }).click();
   await page.getByTestId('add-pump').click();
-  await page.locator('#pno').fill('1');
 
   await page.evaluate(() => {
     window.__iht.stub('readNameplate', () => {
@@ -134,9 +133,11 @@ test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => 
     });
   });
   await page.getByTestId('scan-motor').setInputFiles(PLATE);
-  await expect(page.getByTestId('ai-extra')).toContainText('1450');
+  await expect(page.getByTestId('ai-ratedV')).toHaveValue('400');
+  await expect(page.getByTestId('ai-rpm')).toHaveValue('1450');
+  await expect(page.getByTestId('ai-fla')).toHaveValue('11');
+  await expect(page.getByTestId('ai-imax')).toHaveValue('11');
   await expect(page.getByTestId('ai-extra')).toContainText('Poles');
-  await expect(page.getByTestId('ai-extra')).toContainText('400');
   await expect(page.getByTestId('ai-power')).toHaveValue('5.5');
   await page.getByTestId('ai-apply').click();
   await expect(page.locator('#mmake')).toHaveValue('Acme Motors');
@@ -297,7 +298,7 @@ test('nameplate scan, offline media, and pump-curve flows', async ({ page }) => 
   await expect(page.locator('[data-file-status]').first()).toContainText('Waiting to upload');
 
   await page.locator('#bk').click();
-  await page.locator('[data-set]').click();
+  await page.getByRole('button', { name: 'Pump 1 · Acme Pumps · CP-45B' }).click();
   await page.getByTestId('curve-upload').setInputFiles({ name: 'curve-shot.jpg', mimeType: 'image/jpeg', buffer: fs.readFileSync(CURVE) });
   await expect(page.getByTestId('curve-file')).toBeVisible();
   await expect(page.getByText('Tap Read curve')).toBeVisible();
@@ -428,7 +429,7 @@ if not found:
   }, photo.path)).toBe(false);
 
   await page.locator('#bk').click();
-  await page.locator('[data-set]').click();
+  await page.getByRole('button', { name: 'Pump 1 · Acme Pumps · CP-45B' }).click();
   await page.evaluate(reading => {
     window.__iht.stub('readPumpCurve', () => JSON.parse(JSON.stringify(reading)));
   }, CURVE_READING);

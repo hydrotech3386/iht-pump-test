@@ -315,6 +315,97 @@ test('a nameplate power factor is chosen from voltage and frequency and kept in 
   assert.equal(calc.selectPowerFactor(null, 400, 50), null);
 });
 
+const PLATE_50_60 = [
+  'Grundfos MG160MD2-42FF300-H3',
+  '15.0 kW',
+  '2 pole',
+  '50 Hz',
+  'Nom.Eff IE3 91.9%',
+  'U 380-415/660-690 V',
+  'I1/1(FLA) 28,0-26,0/16,2-15,6 A',
+  'Imax 31,0-28,5/17,8-17,2 A',
+  'n 2930-2950 min-1',
+  'Cos phi 0,89-0,87',
+  '60 Hz',
+  'U 400-480/690 V',
+  'FLA 26,9-22,4/15,6',
+  'Imax 29,7-24,6/17,2',
+  'n 3530-3550',
+  'Cos phi 0,89-0,86'
+].join('\n');
+
+test('a 50 Hz nameplate is read at 415 V and the 60 Hz column is ignored', () => {
+  const r = calc.readMotorPlate(PLATE_50_60);
+  assert.equal(r.hz, 50);
+  assert.equal(r.voltage, 415);
+  assert.equal(r.fla, 26);
+  assert.equal(r.imax, 28.5);
+  assert.equal(r.pf, 0.87);
+  assert.equal(r.speed, 2950);
+  assert.equal(r.eff, 91.9);
+  assert.equal(r.power, 15);
+  assert.equal(r.poles, 2);
+  const fields = calc.normalizeMotorPlate({
+    ratedV: '380-415/660-690',
+    ratedA: '28,0-26,0/16,2-15,6',
+    imax: '31,0-28,5/17,8-17,2',
+    powerFactor: '0,89-0,87',
+    motorEff: '91.9',
+    rpm: '2930-2950'
+  });
+  assert.equal(fields.ratedV, '415');
+  assert.equal(fields.fla, '26');
+  assert.equal(fields.imax, '28.5');
+  assert.equal(fields.powerFactor, '0.87');
+  assert.equal(fields.motorEff, '91.9');
+  assert.equal(fields.rpm, '2950');
+  const onlyFla = calc.normalizeMotorPlate({ ratedV: '400', ratedA: '11' });
+  assert.equal(onlyFla.imax, '11');
+  assert.equal(onlyFla.fla, '11');
+});
+
+test('copying a pump keeps the setup and drops the unit-specific data', () => {
+  const setup = calc.copyPumpSetup({
+    pumpNo: '1', serial: 'SN-9',
+    pump: { make: 'Acme', model: 'CP-100', capacity: '36', head: '20' },
+    motor: { make: 'Acme', model: 'M-55', kW: '5.5', maxAmp: '28.5', fla: '26', pf: '0.87', eff: '91.9', voltage: '415', speed: '2950' },
+    inverter: { hz: '50', eff: '0.97' },
+    suctionDia: '100', dischargeDia: '80',
+    media: { photo1: { path: 'secret' } },
+    curve: { ratedFlow: 36, points: [{ flow: 0, head: 40 }] },
+    curveSource: { source: 'project', storagePath: 'pm/projects/demo/curve.pdf', name: 'curve.pdf', mediaId: 'local-file' }
+  }, {
+    date: '2020-01-01',
+    ratedFlow: 36,
+    flowPercents: [70, 85, 100, 115, 130],
+    points: [{ n: 1, flowAvg: '36', p1: '1', targetFlow: 31.5, expectedHead: 33.5, expectedEff: 70, targetPercent: 70 }],
+    signatures: { contractor: { image: 'data:image/png' } }
+  });
+  assert.equal(setup.pump.model, 'CP-100');
+  assert.equal(setup.motor.maxAmp, '28.5');
+  assert.equal(setup.motor.fla, '26');
+  assert.equal(setup.motor.pf, '0.87');
+  assert.equal(setup.motor.voltage, '415');
+  assert.equal(setup.motor.speed, '2950');
+  assert.equal(setup.curve.points[0].head, 40);
+  assert.equal(setup.curveSource.storagePath, 'pm/projects/demo/curve.pdf');
+  assert.equal(setup.curveSource.mediaId, '');
+  assert.equal(setup.perf.ratedFlow, 36);
+  assert.equal(setup.perf.points[0].targetFlow, 31.5);
+  assert.equal(setup.perf.points[0].flowAvg, '');
+  assert.equal(setup.perf.points[0].p1, '');
+  assert.equal(setup.pumpNo, undefined);
+  assert.equal(setup.serial, undefined);
+  assert.equal(setup.media, undefined);
+});
+
+test('a pump set quantity numbers the pumps, and an older set keeps its pump number', () => {
+  assert.deepEqual(calc.pumpUnits({ qty: '3', pumpNo: '1' }), ['1', '2', '3']);
+  assert.deepEqual(calc.pumpUnits({ qty: 1, pumpNo: '9' }), ['1']);
+  assert.deepEqual(calc.pumpUnits({ pumpNo: '7' }), ['7']);
+  assert.deepEqual(calc.pumpUnits({}), ['1']);
+});
+
 test('alignment tolerance and bearing temperature limit', () => {
   assert.equal(calc.ALIGN_TOL_MM, 0.25);
   assert.equal(calc.TEMP_LIMIT_C, 70);

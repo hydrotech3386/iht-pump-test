@@ -149,7 +149,14 @@ function ensure(doc, y, need) {
     doc.text('P2, V2, H2', x + 32, y + 18);
   }
 
-  function specOf(set) {
+  function pumpNoOf(set, rec) {
+    const no = (rec && rec.pumpNo) || (set && set.pumpNo) || '';
+    const q = parseInt(set && set.qty, 10);
+    if (q > 1 && no) return String(no) + ' of ' + q;
+    return no;
+  }
+
+  function specOf(set, rec) {
     set = set || {};
     const p = set.pump || {};
     const m = set.motor || {};
@@ -160,7 +167,7 @@ function ensure(doc, y, need) {
       motorPf: m.pf,
       motorEff: m.eff,
       inverterEff: inv.eff,
-      pumpNo: set.pumpNo,
+      pumpNo: pumpNoOf(set, rec),
       make: p.make,
       model: p.model,
       capacity: p.capacity,
@@ -179,7 +186,7 @@ function ensure(doc, y, need) {
 
   function perfDoc(rec, ctx) {
     const doc = newDoc('l');
-    const set = specOf(findSet(ctx, rec.pumpSetId));
+    const set = specOf(findSet(ctx, rec.pumpSetId), rec);
     const C = calc();
     const points = (rec.points || []).slice(0, 5);
     while (points.length < 5) points.push({ n: points.length + 1, dh: '0' });
@@ -331,7 +338,7 @@ function ensure(doc, y, need) {
 
   function alignDoc(rec, ctx) {
     const doc = newDoc('p');
-    const set = specOf(findSet(ctx, rec.pumpSetId));
+    const set = specOf(findSet(ctx, rec.pumpSetId), rec);
     const C = calc();
     wordmark(doc, 12, 8);
     doc.setFont('helvetica', 'bold');
@@ -444,7 +451,7 @@ function ensure(doc, y, need) {
     const cols = [10, 46, 16, 16, 16, 22, 28];
     const heads = ['No.', 'Part', 'X', 'Y', 'Z', 'Bearing temp.', 'Noise (dB)'];
     pumps.forEach(function (pump) {
-      const set = specOf(findSet(ctx, pump.pumpSetId));
+      const set = specOf(findSet(ctx, pump.pumpSetId), pump);
       if (y > 230) { footer(doc); doc.addPage(); y = 16; }
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9);

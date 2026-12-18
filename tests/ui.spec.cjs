@@ -43,7 +43,6 @@ test('forms, calculations, signature, offline draft and PDFs', async ({ page }) 
   await expect(page.getByTestId('add-pump')).toBeVisible();
 
   await page.getByTestId('add-pump').click();
-  await page.locator('#pno').fill('1');
   await page.locator('#pmake').fill('Acme');
   await page.locator('#pmodel').fill('CP-100');
   await page.locator('#pcap').fill('36');
