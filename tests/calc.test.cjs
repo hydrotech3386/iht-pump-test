@@ -230,6 +230,91 @@ test('equal scores keep the previous name order', () => {
   assert.ok(ranked.every(r => r.score === 10 && r.recommend === false));
 });
 
+function cellsOf(row) {
+  return Object.fromEntries(row.cells.map(c => [c.key, c]));
+}
+const fullPoint = {
+  n: 1, flowMin: '30', flowMax: '40', flowAvg: '36', p1: '1', p2: '21', dh: '0.5', volts: '400', amps: '10'
+};
+
+test('a blank inverter efficiency no longer blanks input power', () => {
+  const table = calc.performanceTable([fullPoint], {
+    suctionDia: '100', dischargeDia: '100', motorPf: '0.85', motorEff: '0.90'
+  }, 36);
+  const c = cellsOf(table.rows[0]);
+  assert.equal(c.min.pdf, '30');
+  assert.equal(c.max.pdf, '40');
+  assert.equal(c.avg.pdf, '36');
+  assert.equal(c.water.live, '2.011');
+  assert.equal(c.water.pdf, '2.011');
+  assert.equal(c.input.live, '5.889');
+  assert.equal(c.input.pdf, '5.889');
+  assert.equal(c.overall.live, '34.2%');
+  assert.equal(c.pump.live, '37.9%');
+  assert.equal(table.rows[0].duty, true);
+  assert.equal(table.columns.length, 18);
+  assert.deepEqual(table.columns.map(col => col.label), [
+    'No.', 'Min', 'Max', 'Avg', 'P1 (m)', 'P2 (m)', 'P2-P1', 'H2-H1', 'V1 m/s', 'V2 m/s',
+    'Vel. head', 'Total head', 'Volt', 'Amp', 'Water kW', 'Input kW', 'Overall', 'Pump eff'
+  ]);
+});
+
+test('missing power factor and motor efficiency are named, and an incomplete row stays dashed', () => {
+  const noPf = calc.performanceTable([fullPoint], {
+    suctionDia: '100', dischargeDia: '100', motorEff: '90'
+  }, 36);
+  const a = cellsOf(noPf.rows[0]);
+  assert.equal(a.input.live, 'enter PF');
+  assert.equal(a.input.pdf, '');
+  assert.equal(a.overall.live, 'enter PF');
+  assert.equal(a.pump.live, 'enter PF');
+  assert.equal(a.water.live, '2.011');
+
+  const noMotor = calc.performanceTable([fullPoint], {
+    suctionDia: '100', dischargeDia: '100', motorPf: '0.85'
+  }, 36);
+  const b = cellsOf(noMotor.rows[0]);
+  assert.equal(b.input.live, '5.889');
+  assert.equal(b.overall.pdf, '34.2%');
+  assert.equal(b.pump.live, 'enter motor eff');
+  assert.equal(b.pump.pdf, '');
+
+  const partial = calc.performanceTable([{
+    n: 2, flowMin: '', flowMax: '', flowAvg: '', p1: '1', p2: '5', dh: '0', volts: '', amps: ''
+  }], { suctionDia: '100', dischargeDia: '100', motorPf: '0.85', motorEff: '0.9' }, 36);
+  const d = cellsOf(partial.rows[0]);
+  assert.equal(d.dp.live, '4.00');
+  assert.equal(d.water.live, '—');
+  assert.equal(d.input.live, '—');
+  assert.equal(d.min.live, '—');
+  assert.equal(partial.rows[0].duty, false);
+});
+
+test('the duty mark is the row nearest the rated flow', () => {
+  const table = calc.performanceTable([
+    { n: 1, flowAvg: '30', p1: '', p2: '', dh: '0', volts: '', amps: '' },
+    { n: 2, flowAvg: '40', p1: '', p2: '', dh: '0', volts: '', amps: '' }
+  ], { motorPf: '0.85' }, 36);
+  assert.equal(table.rows[0].duty, false);
+  assert.equal(table.rows[1].duty, true);
+});
+
+test('a nameplate power factor is chosen from voltage and frequency and kept in range', () => {
+  assert.equal(calc.selectPowerFactor('0.86 at 400 V 50 Hz; 0.82 at 380 V 60 Hz', 400, 50), 0.86);
+  assert.equal(calc.selectPowerFactor('0.86 at 400 V 50 Hz; 0.82 at 380 V 60 Hz', 380, 60), 0.82);
+  assert.equal(calc.selectPowerFactor('0.84 at 415 V 50 Hz; 0.80 at 400 V 50 Hz', 400, 50), 0.80);
+  assert.equal(calc.selectPowerFactor('0.90 at 400 V 60 Hz; 0.88 at 400 V 50 Hz', 400, 50), 0.88);
+  assert.equal(calc.selectPowerFactor('0.85/0.82', null, null), 0.85);
+  assert.equal(calc.selectPowerFactor('85', null, null), 0.85);
+  assert.equal(calc.selectPowerFactor('0.86', 400, 50), 0.86);
+  assert.equal(calc.selectPowerFactor(1, null, null), 1);
+  assert.equal(calc.selectPowerFactor(0.5, null, null), 0.5);
+  assert.equal(calc.selectPowerFactor('0.4', null, null), null);
+  assert.equal(calc.selectPowerFactor('1.2', null, null), null);
+  assert.equal(calc.selectPowerFactor('', null, null), null);
+  assert.equal(calc.selectPowerFactor(null, 400, 50), null);
+});
+
 test('alignment tolerance and bearing temperature limit', () => {
   assert.equal(calc.ALIGN_TOL_MM, 0.25);
   assert.equal(calc.TEMP_LIMIT_C, 70);

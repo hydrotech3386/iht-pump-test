@@ -66,9 +66,6 @@ textarea.in{min-height:96px;resize:vertical}
 .grp{font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;margin:18px 2px 8px}
 .grp:first-child{margin-top:4px}
 .empty{text-align:center;color:var(--muted);padding:34px 16px}
-.outs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
-.outs div{background:var(--field);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--muted)}
-.outs b{display:block;font-size:16px;color:var(--ink);font-weight:700}
 .seg{display:flex;gap:8px}
 .seg button{flex:1;min-height:48px;border:1px solid var(--line);border-radius:10px;background:var(--field);font-weight:700}
 .seg button[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
@@ -114,6 +111,16 @@ label.btn input,.pick input{position:absolute;inset:0;opacity:0;width:100%;heigh
 .flow-row .n{color:var(--muted);font-weight:700}
 .flow-row .q,.flow-row .h{font-weight:700}
 .flow-row .h{text-align:right}
+.hscroll{overflow-x:auto;margin-top:8px;-webkit-overflow-scrolling:touch}
+table.perf{border-collapse:separate;border-spacing:0;width:100%;font-size:13px}
+table.perf.all{width:max-content;min-width:100%}
+table.perf th,table.perf td{padding:6px 4px;white-space:nowrap;border-bottom:1px solid var(--line);text-align:right;background:var(--card);font-variant-numeric:tabular-nums}
+table.perf.key{table-layout:fixed}
+table.perf th{font-size:10px;color:var(--muted);font-weight:700}
+table.perf th:first-child,table.perf td:first-child{position:sticky;left:0;z-index:1;text-align:left;box-shadow:1px 0 0 var(--line);width:2rem}
+table.perf tr.duty td{background:#3a2a3c}
+table.perf tr.duty td:first-child{box-shadow:inset 3px 0 0 var(--red),1px 0 0 var(--line)}
+table.perf td.hint{color:var(--warn);font-weight:700;font-size:11px}
 .rated-line{margin:0 0 4px}
 .textlink{display:inline;width:auto;min-height:0;margin:0;padding:0;border:0;background:none;color:var(--muted);font-size:13px;font-weight:700;text-decoration:underline}
 details.fold{margin-top:8px;border-top:1px solid var(--line)}
@@ -785,7 +792,7 @@ async function renderSet(projectId, setId, my) {
     nest('motor', 'make', 'mmake', 'Make') + nest('motor', 'model', 'mmodel', 'Model') +
     nest('motor', 'kW', 'mkw', 'Power (kW)', 1) + nest('motor', 'maxAmp', 'mamp', 'Max amps', 1) +
     nest('motor', 'pf', 'mpf', 'Power factor', 1) + nest('motor', 'eff', 'meff', 'Efficiency', 1) +
-    '</div><p class="note">Power factor is typed by hand. Efficiency: enter 0.87 or 87. Both mean the same. The AI reader has no power factor.</p></div>' +
+    '</div><p class="note">A motor nameplate scan can fill the power factor. Correct it if the plate shows another. Efficiency: enter 0.87 or 87. Both mean the same.</p></div>' +
     '<div class="card"><h2>Inverter and pipes</h2><div class="grid">' +
     nest('inverter', 'hz', 'ihz', 'Inverter Hz', 1) + nest('inverter', 'eff', 'ieff', 'Inverter efficiency', 1) +
     field('sd', 'Suction diameter (mm)', s.suctionDia, 'suctionDia', { mode: 'decimal' }) +
@@ -942,21 +949,32 @@ async function savePdf(rec) {
   toast('PDF saved');
 }
 
-function fmtOut(k, n) {
-  if (n === null || n === undefined || Number.isNaN(n)) return '—';
-  if (k === 'overall' || k === 'pump') return (n * 100).toFixed(1) + '%';
-  if (k === 'water' || k === 'input') return n.toFixed(3);
-  return n.toFixed(2);
+let perfView = 'key';
+function paintResults(rec, sets) {
+  const host = $('#perfResults');
+  if (!host) return;
+  const set = (sets || []).find(s => s.id === rec.pumpSetId);
+  const table = C.performanceTable(rec.points || [], specFrom(set), ratedOf(rec, set));
+  const cols = table.columns.filter(c => perfView === 'all' || c.keyView);
+  const head = '<tr>' + cols.map(c => '<th>' + esc(perfView === 'key' && c.keyLabel ? c.keyLabel : c.label) + '</th>').join('') + '</tr>';
+  const body = table.rows.map((row, i) => {
+    const byKey = {};
+    row.cells.forEach(cell => { byKey[cell.key] = cell; });
+    return '<tr' + (row.duty ? ' class="duty"' : '') + ' data-testid="result-row-' + i + '">' + cols.map(c => {
+      const cell = byKey[c.key];
+      const hint = cell.live.indexOf('enter ') === 0;
+      return '<td data-col="' + c.key + '" data-testid="cell-' + i + '-' + c.key + '"' + (hint ? ' class="hint"' : '') + '>' + esc(cell.live) + '</td>';
+    }).join('') + '</tr>';
+  }).join('');
+  host.innerHTML = '<div class="seg" data-testid="results-view">' +
+    '<button type="button" data-view="key" aria-pressed="' + (perfView === 'key') + '">Key</button>' +
+    '<button type="button" data-view="all" aria-pressed="' + (perfView === 'all') + '">All columns</button></div>' +
+    '<div class="hscroll" data-testid="results-scroll"><table class="perf ' + (perfView === 'all' ? 'all' : 'key') + '" data-testid="results-table"><thead>' +
+    head + '</thead><tbody>' + body + '</tbody></table></div>';
+  host.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { perfView = b.dataset.view; paintResults(rec, sets); });
 }
 function refreshCalcs(rec, sets) {
-  const spec = specFrom((sets || []).find(s => s.id === rec.pumpSetId));
-  (rec.points || []).forEach((pt, i) => {
-    const r = C.calcPoint(pt, spec);
-    ['dp', 'v1', 'v2', 'vh', 'head', 'water', 'input', 'overall', 'pump'].forEach(k => {
-      const el = document.querySelector('[data-calc="' + k + '-' + i + '"]');
-      if (el) el.textContent = fmtOut(k, r[k]);
-    });
-  });
+  paintResults(rec, sets);
 }
 
 async function renderTest(id, my) {
@@ -1005,19 +1023,16 @@ async function renderTest(id, my) {
 
 function perfBody(rec, sets) {
   const set = sets.find(s => s.id === rec.pumpSetId);
-  const cards = (rec.points || []).map((pt, i) => '<div class="card"><h2>Test ' + (i + 1) + '</h2><div class="grid">' +
+  const cards = (rec.points || []).map((pt, i) => '<div class="card" data-testid="point-card"><h2>Test ' + (i + 1) + '</h2><div class="grid">' +
     inputPI(i, 'flowMin', 'Flow min (m3/h)', pt.flowMin) + inputPI(i, 'flowMax', 'Flow max (m3/h)', pt.flowMax) +
     inputPI(i, 'flowAvg', 'Flow average (m3/h)', pt.flowAvg, rec) + inputPI(i, 'p1', 'Suction P1 (m)', pt.p1) +
     inputPI(i, 'p2', 'Discharge P2 (m)', pt.p2) + inputPI(i, 'dh', 'H2 − H1 (m)', pt.dh) +
     inputPI(i, 'volts', 'Voltmeter (V)', pt.volts) + inputPI(i, 'amps', 'Ammeter (A)', pt.amps) +
-    '</div><div class="outs">' +
-    out(i, 'dp', 'P2 − P1 (m)') + out(i, 'v1', 'V1 (m/s)') + out(i, 'v2', 'V2 (m/s)') + out(i, 'vh', 'Velocity head (m)') +
-    out(i, 'head', 'Total head (m)') + out(i, 'water', 'Water power (kW)') + out(i, 'input', 'Input power (kW)') +
-    out(i, 'overall', 'Overall eff.') + out(i, 'pump', 'Pump eff.') +
     '</div></div>').join('');
   return commonHead(rec) +
     '<div class="card"><h2>Pump set</h2><select class="in" id="pumpPick" data-testid="pump-pick">' + setOptions(sets, rec.pumpSetId) + '</select>' +
     '<p class="note" id="spec" style="margin-top:8px">' + esc(specBlurb(set)) + '</p></div>' +
+    '<div class="card" id="perfResultsCard" data-testid="live-results"><h2>Results</h2><div id="perfResults"></div></div>' +
     recoHtml(rec, set) +
     '<p class="note">Grey cells on the paper form are the measured values. Results use g = 9.81 for velocity head and water power. Only average flow is used. Min and max are recorded and not calculated. Target flow is the recommended test point, separate from the measured average.</p>' +
     cards;
@@ -1031,9 +1046,6 @@ function inputPI(i, key, label, value, rec) {
     : '';
   return '<div class="f"><label for="' + id + '">' + label + '</label><input class="in" id="' + id + '" data-pi="' + i + '" data-pk="' + key + '" value="' + esc(value) + '" inputmode="decimal" autocomplete="off"' +
     (i === 0 && key === 'flowAvg' ? ' data-testid="flow-avg"' : '') + '>' + note + '</div>';
-}
-function out(i, key, label) {
-  return '<div>' + label + '<b data-calc="' + key + '-' + i + '"' + (i === 0 && key === 'water' ? ' data-testid="water-power"' : '') + '>—</b></div>';
 }
 function alignBody(rec, sets) {
   const axis = (name, title) => '<div class="card"><h2>' + title + '</h2>' +
@@ -1222,7 +1234,8 @@ const PLATE_FIELDS = {
     ['motorModel', 'motor', 'model', 'Model'],
     ['power', 'motor', 'kW', 'Power (kW)'],
     ['ratedA', 'motor', 'maxAmp', 'Max amps'],
-    ['motorEff', 'motor', 'eff', 'Efficiency (%)']
+    ['motorEff', 'motor', 'eff', 'Efficiency (%)'],
+    ['powerFactor', 'motor', 'pf', 'Power factor']
   ]
 };
 const PLATE_EXTRA = [['rpm', 'Speed'], ['pole', 'Poles'], ['ratedV', 'Voltage']];
@@ -1619,6 +1632,10 @@ async function readNameplate(set, kind) {
       preview = URL.createObjectURL(shrunk.blob);
     }
     const data = await cloud.call('readNameplate', { kind: kind, images: images }) || {};
+    if (kind === 'motor') {
+      const picked = C.selectPowerFactor(data.powerFactor, data.ratedV, 50);
+      data.powerFactor = picked == null ? null : String(picked);
+    }
     if (!o.isConnected) { URL.revokeObjectURL(preview); return; }
     const fields = PLATE_FIELDS[kind];
     const extras = kind === 'motor' ? PLATE_EXTRA.filter(([k]) => !blank(data[k])).map(([k, label]) => label + ' ' + data[k]) : [];

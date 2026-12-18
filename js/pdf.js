@@ -183,7 +183,8 @@ function ensure(doc, y, need) {
     const C = calc();
     const points = (rec.points || []).slice(0, 5);
     while (points.length < 5) points.push({ n: points.length + 1, dh: '0' });
-    const rows = points.map(function (pt) { return { pt: pt, r: C.calcPoint(pt, set) }; });
+    const rows = points.map(function (pt) { return { pt: pt, r: C.calcPoint(pt, C.resolvePerformanceSpec(set)) }; });
+    const built = C.performanceTable(points, set, null);
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11);
@@ -223,31 +224,21 @@ function ensure(doc, y, need) {
       y += 5;
     });
 
-    const heads = ['No.', 'Min', 'Max', 'Avg', 'P1 (m)', 'P2 (m)', 'P2-P1', 'H2-H1', 'V1 m/s', 'V2 m/s', 'Vel. head', 'Total head', 'Volt', 'Amp', 'Water kW', 'Input kW', 'Overall', 'Pump eff'];
     const widths = [8, 12, 12, 13, 13, 13, 13, 13, 14, 14, 16, 16, 12, 12, 16, 16, 15, 15];
-    const measured = { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 7: 1, 12: 1, 13: 1 };
     const grey = [232, 232, 232];
     const headFill = [220, 226, 234];
     let x = 8;
     y += 1;
-    heads.forEach(function (h, i) {
-      box(doc, x, y, widths[i], 8, h, { fill: headFill, bold: true, size: 5.5 });
+    built.columns.forEach(function (col, i) {
+      box(doc, x, y, widths[i], 8, col.label, { fill: headFill, bold: true, size: 5.5 });
       x += widths[i];
     });
     y += 8;
-    rows.forEach(function (row) {
-      const r = row.r;
-      const pt = row.pt;
-      const vals = [
-        txt(pt.n), txt(pt.flowMin), txt(pt.flowMax), txt(pt.flowAvg),
-        txt(pt.p1), txt(pt.p2), nfix(r.dp, 2), txt(pt.dh),
-        nfix(r.v1, 2), nfix(r.v2, 2), nfix(r.vh, 2), nfix(r.head, 2),
-        txt(pt.volts), txt(pt.amps), nfix(r.water, 3), nfix(r.input, 3),
-        pct(r.overall), pct(r.pump)
-      ];
+    built.rows.forEach(function (row) {
       x = 8;
-      vals.forEach(function (v, i) {
-        box(doc, x, y, widths[i], 6.4, v, { fill: measured[i] ? grey : null, size: 6.5 });
+      row.cells.forEach(function (cell, i) {
+        const col = built.columns[i];
+        box(doc, x, y, widths[i], 6.4, cell.pdf, { fill: col.meas ? grey : null, size: 6.5 });
         x += widths[i];
       });
       y += 6.4;

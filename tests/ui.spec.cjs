@@ -69,8 +69,9 @@ test('forms, calculations, signature, offline draft and PDFs', async ({ page }) 
   await point('dh').fill('0.5');
   await point('volts').fill('400');
   await point('amps').fill('10');
-  await expect(page.getByTestId('water-power')).toHaveText('2.011');
-  await page.getByTestId('water-power').scrollIntoViewIfNeeded();
+  await expect(page.getByTestId('cell-0-water')).toHaveText('2.011');
+  await expect(page.locator('.outs, [data-calc]')).toHaveCount(0);
+  await page.getByTestId('live-results').scrollIntoViewIfNeeded();
   await shot(page, 'phone-performance.png');
 
   const pad = page.getByTestId('sig-contractor');
