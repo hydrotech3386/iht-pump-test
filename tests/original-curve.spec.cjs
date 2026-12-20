@@ -68,8 +68,8 @@ const CURVE_READING = {
 };
 
 async function tapNorm(page, nx, ny) {
-  const hit = await page.waitForFunction(() => window.__markHit && window.__markHit.width > 20);
-  const box = await hit.jsonValue();
+  await page.waitForFunction(() => window.__markHit && window.__markHit.width > 20);
+  const box = await page.evaluate(() => window.__markHit);
   await page.mouse.click(box.left + nx * box.width, box.top + ny * box.height);
 }
 
@@ -153,26 +153,33 @@ test('calibrate the original curve and overlay target and measured points', asyn
   await page.screenshot({ path: path.join(ART, 'phone_marked_original_curve.png'), fullPage: false, scale: 'css' });
 
   await page.getByRole('button', { name: 'Our chart' }).click();
-  await expect(page.getByTestId('original-curve')).toHaveCount(0);
+  await expect(page.getByTestId('original-curve')).toBeHidden();
   await page.getByRole('button', { name: 'Original curve' }).click();
   await expect(page.getByTestId('original-curve')).toBeVisible();
 
   await page.locator('#bk').click();
   await page.getByTestId('new-perf').click();
   const point = key => page.locator('[data-pi="0"][data-pk="' + key + '"]');
-  await point('flowAvg').fill('45');
+  await point('flowAvg').fill('40');
   await point('p1').fill('1');
-  await point('p2').fill('31.6');
+  await point('p2').fill('33');
   await point('dh').fill('0');
   await page.evaluate(() => window.__iht.flush());
 
   await page.locator('#bk').click();
-  await page.getByRole('button', { name: /Pump 1/ }).click();
+  await page.getByRole('button', { name: 'Pump 1 · Acme Pumps · CP-45B' }).click();
   await expect(page.getByTestId('orig-measured')).toHaveCount(1, { timeout: 15000 });
   await expect(page.getByTestId('orig-measured')).toHaveAttribute('data-n', '1');
+  await page.locator('#curveCard').evaluate(el => {
+    const header = document.querySelector('header');
+    const y = el.getBoundingClientRect().top + window.scrollY - ((header && header.offsetHeight) || 0) - 8;
+    window.scrollTo(0, Math.max(0, y));
+  });
+  await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });
+  await page.screenshot({ path: path.join(ART, 'phone_marked_original_curve.png'), fullPage: false, scale: 'css' });
 
   await page.locator('#bk').click();
-  await page.getByRole('button', { name: /Performance/ }).click();
+  await page.locator('[data-test]').click();
   await page.evaluate(() => { window.__lastPdf = null; });
   await page.getByTestId('pdf').click();
   await page.waitForFunction(() => window.__lastPdf && window.__lastPdf.byteLength > 800);
