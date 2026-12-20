@@ -135,12 +135,23 @@ details.fold>summary::-webkit-details-marker{display:none}
 details.fold>summary::before{content:"+";width:1em;color:var(--ink);font-size:18px;line-height:1}
 details.fold[open]>summary::before{content:"–"}
 details.fold[open]>summary{margin-bottom:8px}
+.mark-overlay .mark-stage{flex:1;min-height:0;position:relative;overflow:hidden;background:#111;touch-action:none}
+.mark-overlay .mark-stage canvas[data-testid="mark-canvas"]{display:block;width:100%;height:100%}
+.mark-cross{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border:2px solid #e94560;border-radius:50%;pointer-events:none;box-shadow:0 0 0 1px #fff}
+.mark-loupe{position:absolute;width:120px;height:120px;border-radius:50%;pointer-events:none;z-index:2}
+.mark-bar{display:grid;grid-template-columns:1fr auto;gap:8px;padding:10px 12px}
+.mark-bar .btn.ghost{grid-column:1/-1}
+.mark-pages{display:flex;align-items:center;gap:8px;padding:0 12px 8px}
+.mark-pages .in{min-height:40px;width:auto}
+.mark-preview{display:block;width:100%;height:auto;background:#fff;border-radius:10px;margin:8px 0}
+#origCurve:empty{display:none}
 </style>
 </head>
 <body>
 <div id="app"></div>
 <div id="toast" hidden></div>
 <script src="vendor/jspdf.umd.min.js"></script>
+<script src="vendor/pdf.min.js"></script>
 <script src="vendor/firebase-app-compat.js"></script>
 <script src="vendor/firebase-auth-compat.js"></script>
 <script src="vendor/firebase-database-compat.js"></script>
@@ -148,6 +159,7 @@ details.fold[open]>summary{margin-bottom:8px}
 <script src="vendor/firebase-functions-compat.js"></script>
 <script src="js/calc.js"></script>
 <script src="js/pdf.js"></script>
+<script src="js/mark.js"></script>
 <script>
 'use strict';
 const C = window.IHTCalc;
@@ -865,6 +877,7 @@ async function renderSet(projectId, setId, my) {
   wireCurve(s);
   wireRecommended(s);
   wireMedia('pumpSets', s);
+  paintCurveCard(s);
   $('#delSet').onclick = async () => {
     if (!confirm('Delete this pump set? Tests that use it keep their readings, but the nameplate will be blank.')) return;
     s.deleted = true;
@@ -1013,7 +1026,7 @@ async function savePdf(rec) {
   await flush();
   const project = await get('projects', rec.projectId);
   const sets = live(await by('pumpSets', 'projectId', rec.projectId));
-  const doc = window.IHTPDF.build(rec, { project: project, pumpSets: sets, media: await mediaForPdf(rec) });
+  const doc = window.IHTPDF.build(rec, { project: project, pumpSets: sets, media: await mediaForPdf(rec), manufacturerCurve: rec.type === 'perf' ? await manufacturerCurveImage(rec, sets) : null });
   const safe = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'test';
   const name = safe((TYPE_LABEL[rec.type] || 'Test') + ' - ' + (rec.projectTitle || (project && project.name) || 'project')) + '.pdf';
   const blob = doc.output('blob');
@@ -1914,14 +1927,30 @@ function activeCurveSource(set) {
   if (set.curve && set.curve.storagePath) return { source: set.curve.source || 'project', storagePath: set.curve.storagePath, name: set.curve.name || '', type: set.curve.fileType || '', mediaId: '' };
   return null;
 }
+let curveCardView = 'original';
+function curveMarkOf(set) {
+  const src = activeCurveSource(set);
+  const mark = set && set.curve && set.curve.mark;
+  if (!src || !C.curveMarkReady(mark, src.storagePath)) return null;
+  return mark;
+}
 function curveCard(s) {
   const src = activeCurveSource(s);
+  const mark = curveMarkOf(s);
+  const warn = mark && C.curveCalibrationOff(mark.map, s.curve && s.curve.points, { width: 1, height: 1 });
   return '<div class="card" id="curveCard"><h2>Pump curve</h2>' +
     '<p class="note">Import a PDF or photo from this project in Project Management, or upload one. Read curve saves five test flows. The reader needs signal.</p>' +
     '<button class="btn" type="button" id="importCurve" data-testid="curve-import">Import from project</button>' +
     '<label class="btn ghost">Upload curve<input type="file" accept="application/pdf,image/*" id="curveFile" data-testid="curve-upload"></label>' +
     (src ? '<p class="note" data-testid="curve-file">Attached: ' + esc(src.name || src.storagePath) + '</p>' +
-      '<button class="btn" type="button" id="viewCurve" data-testid="view-curve">View curve</button>' : '') +
+      '<button class="btn" type="button" id="viewCurve" data-testid="view-curve">View curve</button>' +
+      (mark ? '' : '<button class="btn" type="button" id="markCurve" data-testid="mark-curve">Mark on original curve</button>') : '') +
+    (mark ? '<div class="seg" data-testid="curve-view" style="margin-top:8px">' +
+      '<button type="button" data-curve-view="chart" aria-pressed="' + (curveCardView === 'chart') + '">Our chart</button>' +
+      '<button type="button" data-curve-view="original" aria-pressed="' + (curveCardView === 'original') + '">Original curve</button></div>' +
+      (warn ? '<p class="note" data-testid="check-calibration" style="color:var(--warn);margin-top:8px">Check calibration</p>' : '') +
+      '<div id="origCurve"' + (curveCardView === 'original' ? '' : ' hidden') + '></div>' +
+      '<button class="btn ghost" type="button" id="redoMark" data-testid="redo-calibration">Redo calibration</button>' : '') +
     '<button class="btn primary" type="button" id="readCurve" data-testid="curve-read">Read curve</button></div>';
 }
 function pointEditor(points, start) {
@@ -1973,6 +2002,10 @@ function curveFromReading(src, data) {
     readAt: Date.now()
   };
 }
+function keepCurveMark(prev, next) {
+  if (prev && prev.mark && prev.storagePath && next && prev.storagePath === next.storagePath) next.mark = prev.mark;
+  return next;
+}
 async function readCurve(set) {
   set = set || cur.set;
   if (!set) return;
@@ -2009,7 +2042,7 @@ async function readCurve(set) {
     }
     const data = await cloud.call('readPumpCurve', payload);
     if (!o.isConnected) return;
-    set.curve = curveFromReading(src, data || {});
+    set.curve = keepCurveMark(set.curve, curveFromReading(src, data || {}));
     set.updatedAt = Date.now();
     await put('pumpSets', set);
     scheduleSync();
@@ -2120,6 +2153,107 @@ function wireCurve(set) {
   };
   const read = $('#readCurve');
   if (read) read.onclick = () => readCurve(cur.set || set);
+  const markBtn = $('#markCurve');
+  if (markBtn) markBtn.onclick = () => startCurveCalibration(cur.set || set);
+  const redo = $('#redoMark');
+  if (redo) redo.onclick = () => startCurveCalibration(cur.set || set);
+  document.querySelectorAll('[data-curve-view]').forEach(b => b.onclick = () => {
+    curveCardView = b.dataset.curveView;
+    document.querySelectorAll('[data-curve-view]').forEach(x => x.setAttribute('aria-pressed', x.dataset.curveView === curveCardView ? 'true' : 'false'));
+    const box = $('#origCurve');
+    if (box) box.hidden = curveCardView !== 'original';
+    if (curveCardView === 'original') paintCurveCard(cur.set || set);
+  });
+}
+async function loadCurveBlob(set) {
+  const src = activeCurveSource(set);
+  if (!src || !src.storagePath) return null;
+  if (src.mediaId) {
+    const f = await get('files', src.mediaId);
+    if (f && f.blob) return { blob: f.blob, src: src };
+  }
+  const files = await all('files');
+  const hit = files.find(f => f && f.blob && f.path === src.storagePath);
+  if (hit) return { blob: hit.blob, src: src };
+  try {
+    const blob = await cloud.download(src.storagePath);
+    if (blob) return { blob: blob, src: src };
+  } catch (e) { /* offline or missing */ }
+  return null;
+}
+function overlayTargets(set, rec) {
+  const result = rec ? recommendationFor(rec, set) : recommendationForSet(set);
+  const duty = dutyIndex(result.flows, result);
+  return (result.flows || []).map((f, i) => {
+    const flow = C.num(f && f.flow);
+    const head = C.num(f && f.head);
+    if (flow === null || head === null) return null;
+    return { n: i + 1, flow: flow, head: head, duty: i === duty };
+  }).filter(Boolean);
+}
+function overlayMeasured(rec, set) {
+  if (!rec || !set) return [];
+  const spec = specFrom(set);
+  return (rec.points || []).map((pt, i) => {
+    const q = C.num(pt && pt.flowAvg);
+    const r = C.calcPoint(pt, C.resolvePerformanceSpec(spec));
+    if (q === null || r.head === null) return null;
+    return { n: (pt && pt.n) || (i + 1), flow: q, head: r.head };
+  }).filter(Boolean);
+}
+async function latestPerfForSet(set) {
+  const recs = live(await by('records', 'projectId', set.projectId)).filter(r => r.type === 'perf' && r.pumpSetId === set.id);
+  recs.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return recs[0] || null;
+}
+async function paintCurveCard(set) {
+  const box = $('#origCurve');
+  const mark = curveMarkOf(set);
+  if (!box || !mark || curveCardView !== 'original') return;
+  const loaded = await loadCurveBlob(set);
+  if (!loaded) {
+    box.innerHTML = '<p class="note">This curve file is not on this phone yet. Open it again when you have signal.</p>';
+    return;
+  }
+  const rec = await latestPerfForSet(set);
+  await window.IHTMark.paintHost(box, {
+    blob: loaded.blob,
+    src: loaded.src,
+    mark: mark,
+    targets: overlayTargets(set, rec),
+    measured: overlayMeasured(rec, set)
+  });
+}
+async function startCurveCalibration(set) {
+  const loaded = await loadCurveBlob(set);
+  if (!loaded) { toast('This curve file is not on this phone yet. Open it again when you have signal.'); return; }
+  window.IHTMark.openCalibrator({
+    blob: loaded.blob,
+    src: loaded.src,
+    existing: set.curve && set.curve.mark,
+    onSave: async mark => {
+      set.curve = set.curve || {};
+      set.curve.mark = mark;
+      if (!set.curve.storagePath) set.curve.storagePath = loaded.src.storagePath;
+      set.updatedAt = Date.now();
+      await put('pumpSets', set);
+      scheduleSync();
+      curveCardView = 'original';
+      await route(true);
+    }
+  });
+}
+async function manufacturerCurveImage(rec, sets) {
+  try {
+    const set = (sets || []).find(s => s.id === rec.pumpSetId);
+    const mark = curveMarkOf(set);
+    if (!set || !mark) return null;
+    const loaded = await loadCurveBlob(set);
+    if (!loaded) return null;
+    return await window.IHTMark.markedJpeg(loaded.blob, loaded.src, mark, overlayTargets(set, rec), overlayMeasured(rec, set));
+  } catch (e) {
+    return null;
+  }
 }
 
 function ratedOf(rec, set) {
@@ -2288,6 +2422,7 @@ function wireRecommended(set) {
       const box = $('#curveSvg');
       if (box) box.innerHTML = curveSvg(set.curve.points, set.curve.efficiency);
     }
+    paintCurveCard(set);
   });
   const add = $('#addPt');
   if (add) add.onclick = () => {
