@@ -14,6 +14,8 @@ Pump sets are entered once: pump make, model, capacity and head; motor make, mod
 
 **Pump curve** is a project document or a PDF/photo uploaded on the pump set. **Read curve** calls `readPumpCurve` (same region, not deployed yet) and saves the curve. The pump set then shows five recommended test flows. The chart and every curve point stay behind **Show curve points**. The performance form shows the same five flows; the percentages and efficiency stay behind **Adjust**.
 
+**Mark on original curve** is a one-time calibration of that file. Tap two flow-axis marks and two head-axis marks, type each printed value, and the five target points (duty in red) plus any measured points are drawn on the manufacturer curve. The page and the mapping stay on the pump set. A performance PDF adds **Test points on manufacturer curve** when the file and the calibration are both on the phone.
+
 Every pump set and every test has a **Media** section: a photo, a short video, or a file from the gallery, with an optional caption. Files wait on the phone and upload under `pm/tests/{projectId}/{recordId}/{file}` when there is signal. Each test PDF adds a Photos page. Videos are listed there by caption and time, not embedded.
 
 - **Performance.** Five points. Pressures are metres. Live results follow the Excel formulas. Velocity head and water power both use g = 9.81. The spreadsheet uses 9.8 for velocity head only.
@@ -42,4 +44,4 @@ npm install
 npm test
 ```
 
-`tests/calc.test.cjs` checks the performance formulas on a synthetic worked example, including the g = 9.81 velocity head. `tests/ui.spec.cjs` runs the phone UI in a headless browser with Firebase replaced by a local stub. Sample projects in that stub are fictional.
+`tests/calc.test.cjs` checks the performance formulas on a synthetic worked example, including the g = 9.81 velocity head. `tests/mapping.test.cjs` checks the manufacturer-curve calibration maths. `tests/ui.spec.cjs` runs the phone UI in a headless browser with Firebase replaced by a local stub. Sample projects in that stub are fictional.

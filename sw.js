@@ -1,13 +1,16 @@
 /* Offline shell: serve the cached app immediately, and refresh the cache
    when a phone next has signal. */
-const CACHE = 'pump-test-v11';
+const CACHE = 'pump-test-v12';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './js/calc.js',
   './js/pdf.js',
+  './js/mark.js',
   './vendor/jspdf.umd.min.js',
+  './vendor/pdf.min.js',
+  './vendor/pdf.worker.min.js',
   './vendor/firebase-app-compat.js',
   './vendor/firebase-auth-compat.js',
   './vendor/firebase-database-compat.js',

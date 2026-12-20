@@ -832,6 +832,120 @@
     return { columns: PERF_COLUMNS, liveColumns: LIVE_COLUMNS, rows: rows };
   }
 
+  /* Manual calibration of a manufacturer curve image. Two flow-axis marks
+     and two head-axis marks, each with the value printed on the chart.
+     Linear axes. The fit is affine, so a slightly rotated or skewed photo
+     still maps flow and head onto the picture. Coordinates may be pixels
+     or fractions of the image; the same units come back from the map. */
+  function markPoint(p) {
+    if (!p) return null;
+    const x = num(p.x);
+    const y = num(p.y);
+    const value = num(p.value);
+    if (x === null || y === null || value === null) return null;
+    return { x: x, y: y, value: value };
+  }
+
+  function lineIntersect(a, b, c, d) {
+    const den = (a.x - b.x) * (c.y - d.y) - (a.y - b.y) * (c.x - d.x);
+    if (!Number.isFinite(den) || Math.abs(den) < 1e-12) return null;
+    const t = ((a.x - c.x) * (c.y - d.y) - (a.y - c.y) * (c.x - d.x)) / den;
+    return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
+  }
+
+  function fitCurveMap(cal) {
+    cal = cal || {};
+    const flow = (cal.flow || []).map(markPoint);
+    const head = (cal.head || []).map(markPoint);
+    if (flow.length < 2 || head.length < 2 || !flow[0] || !flow[1] || !head[0] || !head[1]) return null;
+    const dQ = flow[1].value - flow[0].value;
+    const dH = head[1].value - head[0].value;
+    if (Math.abs(dQ) < 1e-9 || Math.abs(dH) < 1e-9) return null;
+    const qVec = { x: (flow[1].x - flow[0].x) / dQ, y: (flow[1].y - flow[0].y) / dQ };
+    const hVec = { x: (head[1].x - head[0].x) / dH, y: (head[1].y - head[0].y) / dH };
+    const det = qVec.x * hVec.y - qVec.y * hVec.x;
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-14) return null;
+    const origin = lineIntersect(flow[0], flow[1], head[0], head[1]);
+    if (!origin) return null;
+    const qDen = qVec.x * qVec.x + qVec.y * qVec.y;
+    const hDen = hVec.x * hVec.x + hVec.y * hVec.y;
+    if (qDen < 1e-18 || hDen < 1e-18) return null;
+    const q0 = flow[0].value + ((origin.x - flow[0].x) * qVec.x + (origin.y - flow[0].y) * qVec.y) / qDen;
+    const h0 = head[0].value + ((origin.x - head[0].x) * hVec.x + (origin.y - head[0].y) * hVec.y) / hDen;
+    return {
+      origin: origin,
+      qVec: qVec,
+      hVec: hVec,
+      q0: q0,
+      h0: h0,
+      flow: flow,
+      head: head
+    };
+  }
+
+  function mapCurvePoint(map, flow, head) {
+    const q = num(flow);
+    const h = num(head);
+    if (!map || !map.origin || !map.qVec || !map.hVec || q === null || h === null) return null;
+    return {
+      x: map.origin.x + (q - map.q0) * map.qVec.x + (h - map.h0) * map.hVec.x,
+      y: map.origin.y + (q - map.q0) * map.qVec.y + (h - map.h0) * map.hVec.y
+    };
+  }
+
+  function unmapCurvePoint(map, x, y) {
+    const px = num(x);
+    const py = num(y);
+    if (!map || !map.origin || !map.qVec || !map.hVec || px === null || py === null) return null;
+    const det = map.qVec.x * map.hVec.y - map.qVec.y * map.hVec.x;
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-14) return null;
+    const dx = px - map.origin.x;
+    const dy = py - map.origin.y;
+    const dq = (dx * map.hVec.y - dy * map.hVec.x) / det;
+    const dh = (map.qVec.x * dy - map.qVec.y * dx) / det;
+    return { flow: map.q0 + dq, head: map.h0 + dh };
+  }
+
+  /* After calibration, the saved Q-H points should land on the plot the
+     axis taps describe. Inner tick marks do not span the whole chart, so
+     the tap box is grown before a point counts as outside. */
+  function curveCalibrationOff(map, points, size) {
+    const pts = curvePoints(points);
+    if (!map || !map.flow || !map.head || pts.length < 2) return false;
+    const taps = map.flow.concat(map.head);
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    taps.forEach(function (p) {
+      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+    });
+    const spanX = Math.max(maxX - minX, 1e-6);
+    const spanY = Math.max(maxY - minY, 1e-6);
+    const padX = spanX * 0.55;
+    const padY = spanY * 0.55;
+    minX -= padX; maxX += padX; minY -= padY; maxY += padY;
+    const w = size && num(size.width);
+    const h = size && num(size.height);
+    let bad = 0;
+    pts.forEach(function (p) {
+      const pix = mapCurvePoint(map, p.flow, p.head);
+      let off = !pix;
+      if (pix) {
+        if (pix.x < minX || pix.x > maxX || pix.y < minY || pix.y > maxY) off = true;
+        if (w !== null && h !== null && w > 0 && h > 0) {
+          if (pix.x < -0.06 * w || pix.x > w * 1.06 || pix.y < -0.06 * h || pix.y > h * 1.06) off = true;
+        }
+      }
+      if (off) bad += 1;
+    });
+    return bad > 0;
+  }
+
+  function curveMarkReady(mark, storagePath) {
+    if (!mark || !mark.map) return false;
+    if (storagePath && mark.storagePath && mark.storagePath !== storagePath) return false;
+    return !!(mapCurvePoint(mark.map, mark.map.q0, mark.map.h0));
+  }
+
   function videoProblem(size, durationSec) {
     if (typeof size === 'number' && size > VIDEO_MAX_BYTES) {
       return 'This video is over 100 MB (' + (size / 1048576).toFixed(0) + ' MB). Record a shorter clip.';
@@ -881,6 +995,11 @@
     isCurveReadable: isCurveReadable,
     scoreCurveDocument: scoreCurveDocument,
     rankCurveDocuments: rankCurveDocuments,
+    fitCurveMap: fitCurveMap,
+    mapCurvePoint: mapCurvePoint,
+    unmapCurvePoint: unmapCurvePoint,
+    curveCalibrationOff: curveCalibrationOff,
+    curveMarkReady: curveMarkReady,
     videoProblem: videoProblem
   };
 });

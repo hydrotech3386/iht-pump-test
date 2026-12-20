@@ -333,6 +333,7 @@ function ensure(doc, y, need) {
     appendTargets(doc, rec, rawSet, y + 42);
     footer(doc);
     curveChartPage(doc, rec, rawSet, rows);
+    manufacturerCurvePage(doc, ctx);
     return doc;
   }
 
@@ -775,6 +776,33 @@ function ensure(doc, y, need) {
     doc.setTextColor(176, 30, 36);
     doc.text(measured.length ? 'Measured points' : 'Measured points appear once flow and head are filled in', plot.x, plot.y + plot.h + 19.5);
     footer(doc);
+  }
+
+  function manufacturerCurvePage(doc, ctx) {
+    const image = ctx && ctx.manufacturerCurve;
+    if (!image) return;
+    try {
+      doc.addPage();
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(14);
+      doc.setTextColor(20);
+      doc.text('Test points on manufacturer curve', 14, 16);
+      const pageW = doc.internal.pageSize.getWidth();
+      const pageH = doc.internal.pageSize.getHeight();
+      const maxW = pageW - 28;
+      const maxH = pageH - 40;
+      let w = maxW, h = maxH;
+      try {
+        const props = doc.getImageProperties(image);
+        if (props && props.width && props.height) {
+          const ratio = props.width / props.height;
+          h = w / ratio;
+          if (h > maxH) { h = maxH; w = h * ratio; }
+        }
+      } catch (e) { /* use the full frame if the size cannot be read */ }
+      doc.addImage(image, 'JPEG', 14, 22, w, h, undefined, 'FAST');
+      footer(doc);
+    } catch (e) { /* skip the page if the marked image will not embed */ }
   }
 
   function whenTaken(t) {

@@ -1,0 +1,208 @@
+const { test, expect } = require('@playwright/test');
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+const ART = '/opt/cursor/artifacts';
+const FIX = path.join(__dirname, 'fixtures');
+fs.mkdirSync(ART, { recursive: true });
+fs.mkdirSync(FIX, { recursive: true });
+
+const CURVE = path.join(FIX, 'synthetic-grundfos-curve.png');
+const PDF = path.join(FIX, 'synthetic-grundfos-curve.pdf');
+
+const IMG = { w: 800, h: 600, L: 80, T: 40, R: 740, B: 520, qMax: 80, hMax: 40 };
+
+function xOf(q) { return IMG.L + (q / IMG.qMax) * (IMG.R - IMG.L); }
+function yOf(h) { return IMG.B - (h / IMG.hMax) * (IMG.B - IMG.T); }
+
+function makeCurveFiles() {
+  execFileSync('python3', ['-c', `
+import pymupdf, sys
+png, pdf = sys.argv[1], sys.argv[2]
+w, h = 800, 600
+L, T, R, B = 80, 40, 740, 520
+doc = pymupdf.open()
+page = doc.new_page(width=w, height=h)
+page.draw_rect(page.rect, color=(1,1,1), fill=(1,1,1))
+page.draw_line((L, T), (L, B), color=(0.1,0.1,0.1), width=2)
+page.draw_line((L, B), (R, B), color=(0.1,0.1,0.1), width=2)
+for q in (0, 20, 40, 60, 80):
+    x = L + (q / 80) * (R - L)
+    page.draw_line((x, B), (x, B + 8), color=(0.1,0.1,0.1), width=1)
+    page.insert_text((x - 8, B + 24), str(q), fontsize=12, color=(0.1,0.1,0.1))
+for hv in (0, 10, 20, 30, 40):
+    y = B - (hv / 40) * (B - T)
+    page.draw_line((L - 8, y), (L, y), color=(0.1,0.1,0.1), width=1)
+    page.insert_text((28, y + 4), str(hv), fontsize=12, color=(0.1,0.1,0.1))
+pts = [(0, 40), (20, 36), (45, 30.6), (70, 15)]
+xy = []
+for q, hv in pts:
+    xy.append((L + (q / 80) * (R - L), B - (hv / 40) * (B - T)))
+for i in range(1, len(xy)):
+    page.draw_line(xy[i-1], xy[i], color=(0.05, 0.35, 0.7), width=3)
+page.insert_text((300, 28), "Synthetic Q-H curve", fontsize=14, color=(0.1,0.1,0.1))
+page.insert_text((340, 575), "Q m3/h", fontsize=12, color=(0.1,0.1,0.1))
+page.insert_text((8, 24), "H m", fontsize=12, color=(0.1,0.1,0.1))
+pix = page.get_pixmap(matrix=pymupdf.Matrix(1, 1), alpha=False)
+pix.save(png)
+doc.save(pdf)
+doc.close()
+`, CURVE, PDF], { encoding: 'utf8' });
+}
+
+const CURVE_READING = {
+  pumpModel: 'CP-45',
+  ratedFlow: 45,
+  ratedHead: 30.6,
+  speedRpm: 1450,
+  minFlow: 0,
+  maxFlow: 70,
+  notes: 'Synthetic curve for the test.',
+  curve: [
+    { flow: 0, head: 40, eff: 0, powerKw: 2.2 },
+    { flow: 20, head: 36, eff: 60, powerKw: 4.1 },
+    { flow: 45, head: 30.6, eff: 75, powerKw: 5.5 },
+    { flow: 70, head: 15, eff: 55, powerKw: 7.4 }
+  ]
+};
+
+async function tapNorm(page, nx, ny) {
+  const hit = await page.waitForFunction(() => window.__markHit && window.__markHit.width > 20);
+  const box = await hit.jsonValue();
+  await page.mouse.click(box.left + nx * box.width, box.top + ny * box.height);
+}
+
+async function enterMark(page, nx, ny, value) {
+  await tapNorm(page, nx, ny);
+  await expect(page.getByTestId('mark-value')).toBeVisible();
+  await page.getByTestId('mark-value').fill(String(value));
+  await page.getByTestId('mark-next').click();
+}
+
+test('calibrate the original curve and overlay target and measured points', async ({ page }) => {
+  test.setTimeout(120000);
+  makeCurveFiles();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?e2e=1&fresh=1');
+  await page.getByRole('button', { name: /Taman Mawar Tank/ }).click();
+  await page.getByTestId('add-pump').click();
+  await page.locator('#pmake').fill('Acme Pumps');
+  await page.locator('#pmodel').fill('CP-45B');
+  await page.locator('#pcap').fill('45');
+  await page.locator('#phead').fill('30.6');
+  await page.locator('#mpf').fill('0.85');
+  await page.locator('#meff').fill('0.90');
+  await page.locator('#ieff').fill('0.97');
+  await page.locator('#sd').fill('100');
+  await page.locator('#dd').fill('100');
+  await page.evaluate(reading => {
+    window.__iht.stub('readPumpCurve', () => JSON.parse(JSON.stringify(reading)));
+  }, CURVE_READING);
+  await page.getByTestId('curve-upload').setInputFiles({
+    name: 'synthetic-grundfos-curve.png',
+    mimeType: 'image/png',
+    buffer: fs.readFileSync(CURVE)
+  });
+  await expect(page.getByTestId('mark-curve')).toBeVisible();
+  await page.getByTestId('curve-read').click();
+  await expect(page.getByTestId('recommended-flows')).toBeVisible({ timeout: 15000 });
+
+  await page.getByTestId('mark-curve').click();
+  await expect(page.getByTestId('mark-calibrator')).toBeVisible();
+  await expect(page.getByTestId('mark-instruction')).toHaveText('Tap the 1st flow-axis mark');
+  await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });
+  await page.screenshot({ path: path.join(ART, 'phone_calibration_step.png'), fullPage: false, scale: 'css' });
+
+  await enterMark(page, xOf(20) / IMG.w, yOf(0) / IMG.h, 20);
+  await expect(page.getByTestId('mark-instruction')).toHaveText('Tap the 2nd flow-axis mark');
+  await enterMark(page, xOf(60) / IMG.w, yOf(0) / IMG.h, 60);
+  await expect(page.getByTestId('mark-instruction')).toHaveText('Tap the 1st head-axis mark');
+  await enterMark(page, xOf(0) / IMG.w, yOf(10) / IMG.h, 10);
+  await enterMark(page, xOf(0) / IMG.w, yOf(30) / IMG.h, 30);
+
+  await expect(page.getByTestId('mark-calibrator')).toHaveCount(0);
+  await expect(page.getByTestId('curve-view')).toBeVisible();
+  await expect(page.getByTestId('original-curve')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByTestId('orig-target')).toHaveCount(5);
+  await expect(page.getByTestId('orig-target').nth(2)).toHaveAttribute('data-duty', '1');
+  await expect(page.getByTestId('check-calibration')).toHaveCount(0);
+
+  const duty = page.getByTestId('orig-target').nth(2);
+  const dx = Number(await duty.getAttribute('data-x'));
+  const dy = Number(await duty.getAttribute('data-y'));
+  expect(Math.abs(dx - xOf(45) / IMG.w)).toBeLessThan(0.02);
+  expect(Math.abs(dy - yOf(30.6) / IMG.h)).toBeLessThan(0.02);
+
+  const saved = await page.evaluate(async () => {
+    const s = await window.__iht.snapshot();
+    const set = s.pumpSets.find(p => !p.deleted);
+    return set && set.curve && set.curve.mark;
+  });
+  expect(saved.page).toBe(1);
+  expect(saved.map.origin).toBeTruthy();
+  expect(saved.flow).toHaveLength(2);
+  expect(saved.head).toHaveLength(2);
+
+  await page.locator('#curveCard').evaluate(el => {
+    const header = document.querySelector('header');
+    const y = el.getBoundingClientRect().top + window.scrollY - ((header && header.offsetHeight) || 0) - 8;
+    window.scrollTo(0, Math.max(0, y));
+  });
+  await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });
+  await page.screenshot({ path: path.join(ART, 'phone_marked_original_curve.png'), fullPage: false, scale: 'css' });
+
+  await page.getByRole('button', { name: 'Our chart' }).click();
+  await expect(page.getByTestId('original-curve')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Original curve' }).click();
+  await expect(page.getByTestId('original-curve')).toBeVisible();
+
+  await page.locator('#bk').click();
+  await page.getByTestId('new-perf').click();
+  const point = key => page.locator('[data-pi="0"][data-pk="' + key + '"]');
+  await point('flowAvg').fill('45');
+  await point('p1').fill('1');
+  await point('p2').fill('31.6');
+  await point('dh').fill('0');
+  await page.evaluate(() => window.__iht.flush());
+
+  await page.locator('#bk').click();
+  await page.getByRole('button', { name: /Pump 1/ }).click();
+  await expect(page.getByTestId('orig-measured')).toHaveCount(1, { timeout: 15000 });
+  await expect(page.getByTestId('orig-measured')).toHaveAttribute('data-n', '1');
+
+  await page.locator('#bk').click();
+  await page.getByRole('button', { name: /Performance/ }).click();
+  await page.evaluate(() => { window.__lastPdf = null; });
+  await page.getByTestId('pdf').click();
+  await page.waitForFunction(() => window.__lastPdf && window.__lastPdf.byteLength > 800);
+  const pdfPath = path.join(ART, 'pdf-manufacturer-curve.pdf');
+  const b64 = await page.evaluate(() => {
+    const buf = new Uint8Array(window.__lastPdf);
+    let s = '';
+    for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    return btoa(s);
+  });
+  fs.writeFileSync(pdfPath, Buffer.from(b64, 'base64'));
+  const rendered = execFileSync('python3', ['-c', `
+import pymupdf, sys
+doc = pymupdf.open(sys.argv[1])
+out = sys.argv[2]
+found = False
+for page in doc:
+    t = page.get_text()
+    if 'Test points on manufacturer curve' in t:
+        zoom = 390 / float(page.rect.width)
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+        if pix.width != 390:
+            zoom = zoom * 390 / pix.width
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+        pix.save(out)
+        print(pix.width)
+        found = True
+        break
+if not found:
+    raise SystemExit('manufacturer curve page not found')
+`, pdfPath, path.join(ART, 'pdf_manufacturer_curve_page.png')], { encoding: 'utf8' });
+  expect(rendered.trim()).toBe('390');
+});
