@@ -1,6 +1,6 @@
 /* Offline shell: serve the cached app immediately, and refresh the cache
    when a phone next has signal. */
-const CACHE = 'pump-test-v16';
+const CACHE = 'pump-test-v17';
 const ASSETS = [
   './',
   './index.html',

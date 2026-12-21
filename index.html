@@ -2526,7 +2526,7 @@ async function paintPerfCurve(rec, sets) {
     blob: loaded.blob,
     src: loaded.src,
     mark: mark,
-    targets: overlayTargets(set, rec),
+    targets: [],
     measured: overlayMeasured(rec, set)
   });
 }
@@ -2556,7 +2556,7 @@ async function manufacturerCurveImage(rec, sets) {
     if (!set || !mark) return null;
     const loaded = await loadCurveBlob(set);
     if (!loaded) return null;
-    return await window.IHTMark.markedJpeg(loaded.blob, loaded.src, mark, overlayTargets(set, rec), overlayMeasured(rec, set));
+    return await window.IHTMark.markedJpeg(loaded.blob, loaded.src, mark, [], overlayMeasured(rec, set));
   } catch (e) {
     return null;
   }
