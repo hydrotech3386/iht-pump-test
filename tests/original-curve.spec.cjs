@@ -16,10 +16,10 @@ const IMG = { w: 800, h: 600, L: 80, T: 40, R: 740, B: 520, qMax: 80, hMax: 40 }
 function xOf(q) { return IMG.L + (q / IMG.qMax) * (IMG.R - IMG.L); }
 function yOf(h) { return IMG.B - (h / IMG.hMax) * (IMG.B - IMG.T); }
 
-function makeCurveFiles() {
+function makeCurveFiles(title) {
   execFileSync('python3', ['-c', `
 import pymupdf, sys
-png, pdf = sys.argv[1], sys.argv[2]
+png, pdf, title = sys.argv[1], sys.argv[2], sys.argv[3]
 w, h = 800, 600
 L, T, R, B = 80, 40, 740, 520
 doc = pymupdf.open()
@@ -41,14 +41,14 @@ for q, hv in pts:
     xy.append((L + (q / 80) * (R - L), B - (hv / 40) * (B - T)))
 for i in range(1, len(xy)):
     page.draw_line(xy[i-1], xy[i], color=(0.05, 0.35, 0.7), width=3)
-page.insert_text((300, 28), "Synthetic Q-H curve", fontsize=14, color=(0.1,0.1,0.1))
+page.insert_text((220, 28), title, fontsize=14, color=(0.1,0.1,0.1))
 page.insert_text((340, 575), "Q m3/h", fontsize=12, color=(0.1,0.1,0.1))
 page.insert_text((8, 24), "H m", fontsize=12, color=(0.1,0.1,0.1))
 pix = page.get_pixmap(matrix=pymupdf.Matrix(1, 1), alpha=False)
 pix.save(png)
 doc.save(pdf)
 doc.close()
-`, CURVE, PDF], { encoding: 'utf8' });
+`, CURVE, PDF, title || 'Synthetic Q-H curve'], { encoding: 'utf8' });
 }
 
 const CURVE_READING = {
@@ -168,8 +168,9 @@ test('calibrate the original curve and overlay target and measured points', asyn
 
   await page.locator('#bk').click();
   await page.getByRole('button', { name: 'Pump 1 · Acme Pumps · CP-45B' }).click();
-  await expect(page.getByTestId('orig-measured')).toHaveCount(1, { timeout: 15000 });
-  await expect(page.getByTestId('orig-measured')).toHaveAttribute('data-n', '1');
+  await expect(page.getByTestId('original-curve')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByTestId('orig-target')).toHaveCount(5);
+  await expect(page.getByTestId('orig-measured')).toHaveCount(0);
   await page.locator('#curveCard').evaluate(el => {
     const header = document.querySelector('header');
     const y = el.getBoundingClientRect().top + window.scrollY - ((header && header.offsetHeight) || 0) - 8;
@@ -180,6 +181,21 @@ test('calibrate the original curve and overlay target and measured points', asyn
 
   await page.locator('#bk').click();
   await page.locator('[data-test]').click();
+  await expect(page.getByTestId('perf-orig-card')).toBeVisible();
+  await expect(page.locator('#perfOrigTitle')).toHaveText('Original curve – Pump 1');
+  await page.getByTestId('perf-orig-fold').locator('summary').click();
+  await expect(page.getByTestId('original-curve')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByTestId('orig-target')).toHaveCount(5);
+  await expect(page.getByTestId('orig-measured')).toHaveCount(1, { timeout: 15000 });
+  await expect(page.getByTestId('orig-measured')).toHaveAttribute('data-n', '1');
+  await page.getByTestId('perf-orig-card').evaluate(el => {
+    const header = document.querySelector('header');
+    const y = el.getBoundingClientRect().top + window.scrollY - ((header && header.offsetHeight) || 0) - 8;
+    window.scrollTo(0, Math.max(0, y));
+  });
+  await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });
+  await page.screenshot({ path: path.join(ART, 'phone_perf_original_curve.png'), fullPage: false, scale: 'css' });
+
   await page.evaluate(() => { window.__lastPdf = null; });
   await page.getByTestId('pdf').click();
   await page.waitForFunction(() => window.__lastPdf && window.__lastPdf.byteLength > 800);
@@ -212,4 +228,131 @@ if not found:
     raise SystemExit('manufacturer curve page not found')
 `, pdfPath, path.join(ART, 'pdf_manufacturer_curve_page.png')], { encoding: 'utf8' });
   expect(rendered.trim()).toBe('390');
+});
+
+async function pin(locator) {
+  await locator.evaluate(el => {
+    const header = document.querySelector('header');
+    const y = el.getBoundingClientRect().top + window.scrollY - ((header && header.offsetHeight) || 0) - 8;
+    window.scrollTo(0, Math.max(0, y));
+  });
+}
+
+async function hideToast(page) {
+  await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });
+}
+
+async function fillPoint(page, values) {
+  const point = key => page.locator('[data-pi="0"][data-pk="' + key + '"]');
+  await point('flowAvg').fill(String(values.flow));
+  await point('p1').fill(String(values.p1));
+  await point('p2').fill(String(values.p2));
+  await point('dh').fill(String(values.dh));
+  await page.evaluate(() => window.__iht.flush());
+}
+
+async function openPerfCurve(page) {
+  await expect(page.getByTestId('perf-orig-fold')).toBeVisible({ timeout: 15000 });
+  const fold = page.getByTestId('perf-orig-fold');
+  if (!(await fold.evaluate(el => el.open))) await fold.locator('summary').click();
+  await expect(page.getByTestId('original-curve')).toBeVisible({ timeout: 15000 });
+}
+
+test('each pump keeps its own measured points on the original curve', async ({ page }) => {
+  test.setTimeout(150000);
+  makeCurveFiles('CR125-2-2 synthetic Q-H curve');
+  await page.setViewportSize({ width: 400, height: 844 });
+  await page.goto('/?e2e=1&fresh=1');
+  await page.getByRole('button', { name: /Taman Mawar Tank/ }).click();
+  await page.getByTestId('add-pump').click();
+  await page.locator('#pmake').fill('Grundfos');
+  await page.locator('#pmodel').fill('CR125-2-2');
+  await page.locator('#pcap').fill('45');
+  await page.locator('#phead').fill('30.6');
+  await page.getByTestId('pump-qty').fill('2');
+  await page.locator('#mpf').fill('0.85');
+  await page.locator('#meff').fill('0.90');
+  await page.locator('#ieff').fill('0.97');
+  await page.locator('#sd').fill('100');
+  await page.locator('#dd').fill('100');
+  await page.evaluate(reading => {
+    window.__iht.stub('readPumpCurve', () => JSON.parse(JSON.stringify(reading)));
+  }, Object.assign({}, CURVE_READING, { pumpModel: 'CR125-2-2' }));
+  await page.getByTestId('curve-upload').setInputFiles({
+    name: 'synthetic-cr125-2-2-curve.png',
+    mimeType: 'image/png',
+    buffer: fs.readFileSync(CURVE)
+  });
+  await expect(page.getByTestId('mark-curve')).toBeVisible();
+  await page.getByTestId('curve-read').click();
+  await expect(page.getByTestId('recommended-flows')).toBeVisible({ timeout: 15000 });
+
+  await page.locator('#bk').click();
+  await page.getByTestId('new-perf').click();
+  await expect(page.getByTestId('perf-orig-note')).toHaveText('Mark the original curve on the pump set page to see readings here.');
+  await page.locator('#bk').click();
+  await page.locator('[data-set]').click();
+
+  await page.getByTestId('mark-curve').click();
+  await expect(page.getByTestId('mark-calibrator')).toBeVisible();
+  await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });
+  await enterMark(page, xOf(20) / IMG.w, yOf(0) / IMG.h, 20);
+  await enterMark(page, xOf(60) / IMG.w, yOf(0) / IMG.h, 60);
+  await enterMark(page, xOf(0) / IMG.w, yOf(10) / IMG.h, 10);
+  await enterMark(page, xOf(0) / IMG.w, yOf(30) / IMG.h, 30);
+  await expect(page.getByTestId('original-curve')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByTestId('orig-target')).toHaveCount(5);
+  await expect(page.getByTestId('orig-measured')).toHaveCount(0);
+
+  await page.locator('#bk').click();
+  await page.locator('[data-test]').click();
+  await page.getByRole('button', { name: /Pump 1 of 2/ }).click();
+  await fillPoint(page, { flow: 40, p1: 1, p2: 33, dh: 0 });
+  await expect(page.locator('#perfOrigTitle')).toHaveText('Original curve – Pump 1');
+  await openPerfCurve(page);
+  await expect(page.getByTestId('orig-measured')).toHaveCount(1, { timeout: 15000 });
+  const pump1x = Number(await page.getByTestId('orig-measured').getAttribute('data-x'));
+  const pump1y = Number(await page.getByTestId('orig-measured').getAttribute('data-y'));
+
+  await page.locator('#bk').click();
+  await page.getByTestId('new-perf').click();
+  await page.getByRole('button', { name: /Pump 2 of 2/ }).click();
+  await fillPoint(page, { flow: 20, p1: 1, p2: 22, dh: 0 });
+  await expect(page.locator('#perfOrigTitle')).toHaveText('Original curve – Pump 2');
+  await openPerfCurve(page);
+  await expect(page.getByTestId('orig-measured')).toHaveCount(1, { timeout: 15000 });
+  const pump2x = Number(await page.getByTestId('orig-measured').getAttribute('data-x'));
+  const pump2y = Number(await page.getByTestId('orig-measured').getAttribute('data-y'));
+  expect(Math.abs(pump1x - pump2x) + Math.abs(pump1y - pump2y)).toBeGreaterThan(0.05);
+
+  await page.locator('#bk').click();
+  await page.locator('[data-set]').click();
+  await expect(page.getByTestId('original-curve')).toBeVisible({ timeout: 15000 });
+  await expect(page.getByTestId('orig-target')).toHaveCount(5);
+  await expect(page.getByTestId('orig-measured')).toHaveCount(0);
+  await pin(page.locator('#curveCard'));
+  await hideToast(page);
+  await page.screenshot({ path: path.join(ART, 'phone_set_original_curve_targets.png'), fullPage: false, scale: 'css' });
+
+  await page.locator('#bk').click();
+  await page.getByRole('button', { name: /Pump 1 of 2/ }).click();
+  await expect(page.locator('#perfOrigTitle')).toHaveText('Original curve – Pump 1');
+  await openPerfCurve(page);
+  await expect(page.getByTestId('orig-measured')).toHaveCount(1);
+  expect(Number(await page.getByTestId('orig-measured').getAttribute('data-x'))).toBeCloseTo(pump1x, 3);
+  expect(Number(await page.getByTestId('orig-measured').getAttribute('data-y'))).toBeCloseTo(pump1y, 3);
+  await pin(page.getByTestId('perf-orig-card'));
+  await hideToast(page);
+  await page.screenshot({ path: path.join(ART, 'phone_pump1_original_curve.png'), fullPage: false, scale: 'css' });
+
+  await page.locator('#bk').click();
+  await page.getByRole('button', { name: /Pump 2 of 2/ }).click();
+  await expect(page.locator('#perfOrigTitle')).toHaveText('Original curve – Pump 2');
+  await openPerfCurve(page);
+  await expect(page.getByTestId('orig-measured')).toHaveCount(1);
+  expect(Number(await page.getByTestId('orig-measured').getAttribute('data-x'))).toBeCloseTo(pump2x, 3);
+  expect(Number(await page.getByTestId('orig-measured').getAttribute('data-y'))).toBeCloseTo(pump2y, 3);
+  await pin(page.getByTestId('perf-orig-card'));
+  await hideToast(page);
+  await page.screenshot({ path: path.join(ART, 'phone_pump2_original_curve.png'), fullPage: false, scale: 'css' });
 });
