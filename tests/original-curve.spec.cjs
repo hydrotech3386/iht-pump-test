@@ -80,10 +80,76 @@ async function enterMark(page, nx, ny, value) {
   await page.getByTestId('mark-next').click();
 }
 
-test('calibrate the original curve and overlay target and measured points', async ({ page }) => {
+async function overlayMarks(page, testId) {
+  return page.getByTestId(testId).evaluateAll(els => els.map(el => ({
+    n: el.dataset.n,
+    duty: el.dataset.duty || '0',
+    x: Number(el.dataset.x),
+    y: Number(el.dataset.y)
+  })));
+}
+
+function inspectManufacturerJpeg(pdfPath, measured, targets) {
+  return execFileSync('python3', ['-c', `
+import json, pymupdf, sys
+pdf, measured, targets = sys.argv[1], json.loads(sys.argv[2]), json.loads(sys.argv[3])
+doc = pymupdf.open(pdf)
+page_text = None
+pix = None
+for page in doc:
+    t = page.get_text()
+    if 'Test points on manufacturer curve' in t:
+        page_text = t
+        images = page.get_images()
+        if not images:
+            raise SystemExit('manufacturer curve page has no image')
+        pix = pymupdf.Pixmap(doc, images[0][0])
+        if pix.alpha or pix.n > 3:
+            pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+        break
+if pix is None:
+    raise SystemExit('manufacturer curve page not found')
+low = page_text.lower()
+for word in ('recommended', 'target'):
+    if word in low:
+        raise SystemExit('manufacturer curve page mentions ' + word)
+
+def sample(nx, ny):
+    x = min(pix.width - 1, max(0, int(round(nx * pix.width))))
+    y = min(pix.height - 1, max(0, int(round(ny * pix.height))))
+    best = None
+    for dy in range(-2, 3):
+        for dx in range(-2, 3):
+            xx = min(pix.width - 1, max(0, x + dx))
+            yy = min(pix.height - 1, max(0, y + dy))
+            c = pix.pixel(xx, yy)
+            if best is None:
+                best = c
+            # Prefer the marker fill over JPEG fringe.
+            if abs(c[0] - 196) + abs(c[1] - 123) + abs(c[2] - 18) < abs(best[0] - 196) + abs(best[1] - 123) + abs(best[2] - 18):
+                best = c
+    return best
+
+def dist(a, b):
+    return ((a[0]-b[0])**2 + (a[1]-b[1])**2 + (a[2]-b[2])**2) ** 0.5
+
+m = sample(measured['x'], measured['y'])
+if dist(m, (196, 123, 18)) > 55:
+    raise SystemExit('measured marker missing at %s: %s' % (measured, m))
+for t in targets:
+    c = sample(t['x'], t['y'])
+    if dist(c, (233, 69, 96)) < 55:
+        raise SystemExit('duty/target red marker still present at %s: %s' % (t, c))
+    if dist(c, (15, 52, 96)) < 45:
+        raise SystemExit('target blue marker still present at %s: %s' % (t, c))
+print('ok', pix.width, pix.height)
+`, pdfPath, JSON.stringify(measured), JSON.stringify(targets)], { encoding: 'utf8' });
+}
+
+test('calibrate the original curve; set page keeps targets, performance overlay is measured only', async ({ page }) => {
   test.setTimeout(120000);
   makeCurveFiles();
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 400, height: 844 });
   await page.goto('/?e2e=1&fresh=1');
   await page.getByRole('button', { name: /Taman Mawar Tank/ }).click();
   await page.getByTestId('add-pump').click();
@@ -171,6 +237,7 @@ test('calibrate the original curve and overlay target and measured points', asyn
   await expect(page.getByTestId('original-curve')).toBeVisible({ timeout: 15000 });
   await expect(page.getByTestId('orig-target')).toHaveCount(5);
   await expect(page.getByTestId('orig-measured')).toHaveCount(0);
+  const setTargets = await overlayMarks(page, 'orig-target');
   await page.locator('#curveCard').evaluate(el => {
     const header = document.querySelector('header');
     const y = el.getBoundingClientRect().top + window.scrollY - ((header && header.offsetHeight) || 0) - 8;
@@ -185,9 +252,10 @@ test('calibrate the original curve and overlay target and measured points', asyn
   await expect(page.locator('#perfOrigTitle')).toHaveText('Original curve – Pump 1');
   await page.getByTestId('perf-orig-fold').locator('summary').click();
   await expect(page.getByTestId('original-curve')).toBeVisible({ timeout: 15000 });
-  await expect(page.getByTestId('orig-target')).toHaveCount(5);
+  await expect(page.getByTestId('orig-target')).toHaveCount(0);
   await expect(page.getByTestId('orig-measured')).toHaveCount(1, { timeout: 15000 });
   await expect(page.getByTestId('orig-measured')).toHaveAttribute('data-n', '1');
+  const measuredMark = (await overlayMarks(page, 'orig-measured'))[0];
   await page.getByTestId('perf-orig-card').evaluate(el => {
     const header = document.querySelector('header');
     const y = el.getBoundingClientRect().top + window.scrollY - ((header && header.offsetHeight) || 0) - 8;
@@ -195,6 +263,7 @@ test('calibrate the original curve and overlay target and measured points', asyn
   });
   await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });
   await page.screenshot({ path: path.join(ART, 'phone_perf_original_curve.png'), fullPage: false, scale: 'css' });
+  await page.screenshot({ path: path.join(ART, 'pump_page_original_curve_measured.png'), fullPage: false, scale: 'css' });
 
   await page.evaluate(() => { window.__lastPdf = null; });
   await page.getByTestId('pdf').click();
@@ -215,10 +284,10 @@ found = False
 for page in doc:
     t = page.get_text()
     if 'Test points on manufacturer curve' in t:
-        zoom = 390 / float(page.rect.width)
+        zoom = 400 / float(page.rect.width)
         pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
-        if pix.width != 390:
-            zoom = zoom * 390 / pix.width
+        if pix.width != 400:
+            zoom = zoom * 400 / pix.width
             pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
         pix.save(out)
         print(pix.width)
@@ -227,7 +296,8 @@ for page in doc:
 if not found:
     raise SystemExit('manufacturer curve page not found')
 `, pdfPath, path.join(ART, 'pdf_manufacturer_curve_page.png')], { encoding: 'utf8' });
-  expect(rendered.trim()).toBe('390');
+  expect(rendered.trim()).toBe('400');
+  expect(inspectManufacturerJpeg(pdfPath, measuredMark, setTargets).trim()).toMatch(/^ok /);
 });
 
 async function pin(locator) {
@@ -310,6 +380,7 @@ test('each pump keeps its own measured points on the original curve', async ({ p
   await fillPoint(page, { flow: 40, p1: 1, p2: 33, dh: 0 });
   await expect(page.locator('#perfOrigTitle')).toHaveText('Original curve – Pump 1');
   await openPerfCurve(page);
+  await expect(page.getByTestId('orig-target')).toHaveCount(0);
   await expect(page.getByTestId('orig-measured')).toHaveCount(1, { timeout: 15000 });
   const pump1x = Number(await page.getByTestId('orig-measured').getAttribute('data-x'));
   const pump1y = Number(await page.getByTestId('orig-measured').getAttribute('data-y'));
@@ -320,6 +391,7 @@ test('each pump keeps its own measured points on the original curve', async ({ p
   await fillPoint(page, { flow: 20, p1: 1, p2: 22, dh: 0 });
   await expect(page.locator('#perfOrigTitle')).toHaveText('Original curve – Pump 2');
   await openPerfCurve(page);
+  await expect(page.getByTestId('orig-target')).toHaveCount(0);
   await expect(page.getByTestId('orig-measured')).toHaveCount(1, { timeout: 15000 });
   const pump2x = Number(await page.getByTestId('orig-measured').getAttribute('data-x'));
   const pump2y = Number(await page.getByTestId('orig-measured').getAttribute('data-y'));
@@ -338,6 +410,7 @@ test('each pump keeps its own measured points on the original curve', async ({ p
   await page.getByRole('button', { name: /Pump 1 of 2/ }).click();
   await expect(page.locator('#perfOrigTitle')).toHaveText('Original curve – Pump 1');
   await openPerfCurve(page);
+  await expect(page.getByTestId('orig-target')).toHaveCount(0);
   await expect(page.getByTestId('orig-measured')).toHaveCount(1);
   expect(Number(await page.getByTestId('orig-measured').getAttribute('data-x'))).toBeCloseTo(pump1x, 3);
   expect(Number(await page.getByTestId('orig-measured').getAttribute('data-y'))).toBeCloseTo(pump1y, 3);
@@ -349,6 +422,7 @@ test('each pump keeps its own measured points on the original curve', async ({ p
   await page.getByRole('button', { name: /Pump 2 of 2/ }).click();
   await expect(page.locator('#perfOrigTitle')).toHaveText('Original curve – Pump 2');
   await openPerfCurve(page);
+  await expect(page.getByTestId('orig-target')).toHaveCount(0);
   await expect(page.getByTestId('orig-measured')).toHaveCount(1);
   expect(Number(await page.getByTestId('orig-measured').getAttribute('data-x'))).toBeCloseTo(pump2x, 3);
   expect(Number(await page.getByTestId('orig-measured').getAttribute('data-y'))).toBeCloseTo(pump2y, 3);
