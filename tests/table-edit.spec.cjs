@@ -97,6 +97,45 @@ test('Key view keeps original columns and table edits update the card and persis
   await shot(page, 'desktop_1024_key.png');
 });
 
+test('All columns P1 edits the suction reading and recalculates head', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 844 });
+  await openFilledPerf(page);
+  await expect(page.getByTestId('cell-0-p1')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'All columns' }).click();
+  await expect(page.getByTestId('cell-0-p1')).toHaveText('1');
+  await expect(page.getByTestId('cell-0-p1')).toHaveClass(/edit/);
+  await expect(page.getByTestId('cell-0-p2')).not.toHaveClass(/edit/);
+  await page.getByTestId('cell-0-p1').scrollIntoViewIfNeeded();
+  await page.getByTestId('cell-0-p1').click();
+  await expect(page.getByTestId('edit-0-p1')).toBeVisible();
+  await expect(page.getByTestId('edit-0-p1')).toHaveAttribute('inputmode', 'decimal');
+  await shot(page, 'phone_400_all_p1_edit.png');
+  await page.getByTestId('edit-0-p1').fill('2');
+  await page.getByTestId('edit-0-p1').press('Enter');
+  await expect(page.getByTestId('edit-0-p1')).toHaveCount(0);
+  await expect(page.locator('[data-pi="0"][data-pk="p1"]')).toHaveValue('2');
+  await expect(page.getByTestId('cell-0-p1')).toHaveText('2');
+  await expect(page.getByTestId('cell-0-head')).toHaveText('19.50');
+  await expect(page.getByTestId('cell-0-dp')).toHaveText('19.00');
+  await expect(page.locator('[data-pi="0"][data-pk="p2"]')).toHaveValue('21');
+
+  await page.evaluate(() => window.__iht.flush());
+  await expect(page.locator('#saved')).toHaveText('Synced', { timeout: 15000 });
+  const hash = await page.evaluate(() => location.hash);
+  await page.goto('/?e2e=1' + hash);
+  await expect(page.locator('[data-pi="0"][data-pk="p1"]')).toHaveValue('2');
+  await expect(page.getByTestId('cell-0-head')).toHaveText('19.50');
+
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.getByRole('button', { name: 'All columns' }).click();
+  await page.getByTestId('cell-0-p1').scrollIntoViewIfNeeded();
+  await page.getByTestId('cell-0-p1').click();
+  await expect(page.getByTestId('edit-0-p1')).toBeVisible();
+  await shot(page, 'desktop_1024_all_p1_edit.png');
+  await page.getByTestId('edit-0-p1').press('Escape');
+});
+
 test('editing Head changes P2 and the head cell shows the typed value', async ({ page }) => {
   await page.setViewportSize({ width: 400, height: 844 });
   await openFilledPerf(page);

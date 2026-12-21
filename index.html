@@ -1049,7 +1049,7 @@ async function savePdf(rec) {
 
 let perfView = 'key';
 const KEY_RESULT_COLS = ['n', 'avg', 'head', 'amps', 'water', 'input', 'pump', 'ratedEff', 'deviation'];
-const EDIT_RESULT_COLS = { avg: 'flowAvg', head: 'p2', amps: 'amps', volts: 'volts' };
+const EDIT_RESULT_COLS = { avg: 'flowAvg', head: 'p2', amps: 'amps', volts: 'volts', p1: 'p1' };
 function resultCols(table) {
   const all = table.columns.concat(table.liveColumns || []);
   if (perfView === 'all') return all;
@@ -1071,6 +1071,7 @@ function editStartValue(pt, col, cell) {
   if (col === 'avg') return pt && pt.flowAvg != null ? String(pt.flowAvg) : '';
   if (col === 'amps') return pt && pt.amps != null ? String(pt.amps) : '';
   if (col === 'volts') return pt && pt.volts != null ? String(pt.volts) : '';
+  if (col === 'p1') return pt && pt.p1 != null ? String(pt.p1) : '';
   if (col === 'head') {
     const live = cell && cell.live != null ? String(cell.live) : '';
     return C.num(live) === null ? '' : live;
@@ -1081,7 +1082,7 @@ function applyResultEdit(rec, sets, i, col, raw) {
   const pt = rec.points && rec.points[i];
   if (!pt) return false;
   const text = String(raw == null ? '' : raw).trim();
-  if (col === 'avg' || col === 'amps' || col === 'volts') {
+  if (col === 'avg' || col === 'amps' || col === 'volts' || col === 'p1') {
     if (text && C.num(text) === null) {
       setResultsHint('Enter a number');
       return false;
@@ -1102,7 +1103,7 @@ function applyResultEdit(rec, sets, i, col, raw) {
   return false;
 }
 function syncPointInputs(i, pt) {
-  ['flowAvg', 'p2', 'amps', 'volts'].forEach(key => {
+  ['flowAvg', 'p1', 'p2', 'amps', 'volts'].forEach(key => {
     const el = app.querySelector('[data-pi="' + i + '"][data-pk="' + key + '"]');
     if (el) el.value = pt[key] == null ? '' : pt[key];
   });
@@ -1113,6 +1114,7 @@ function startResultEdit(rec, sets, td) {
   const i = +td.dataset.row;
   const lockKey = EDIT_RESULT_COLS[col];
   if (!lockKey || pointFieldLocked(i, lockKey)) return;
+  if (col === 'p1' && perfView !== 'all') return;
   const pt = rec.points[i] || {};
   const set = (sets || []).find(s => s.id === rec.pumpSetId);
   const table = C.performanceTable(rec.points || [], specFrom(set), ratedOf(rec, set), set && set.curve);
@@ -1161,7 +1163,8 @@ function paintResults(rec, sets) {
     return '<tr' + (row.duty ? ' class="duty"' : '') + ' data-testid="result-row-' + i + '">' + cols.map(c => {
       const cell = byKey[c.key] || { live: '—', hint: false, negative: false };
       const hint = cell.hint || String(cell.live).indexOf('enter ') === 0;
-      const editable = !!EDIT_RESULT_COLS[c.key] && !pointFieldLocked(i, EDIT_RESULT_COLS[c.key]);
+      const editable = !!EDIT_RESULT_COLS[c.key] && !pointFieldLocked(i, EDIT_RESULT_COLS[c.key])
+        && (c.key !== 'p1' || perfView === 'all');
       const cls = [hint ? 'hint' : '', cell.negative ? 'neg' : '', editable ? 'edit' : ''].filter(Boolean).join(' ');
       return '<td data-col="' + c.key + '" data-row="' + i + '" data-testid="cell-' + i + '-' + c.key + '"' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(cell.live) + '</td>';
     }).join('') + '</tr>';
