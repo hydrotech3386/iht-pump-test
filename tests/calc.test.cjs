@@ -444,7 +444,7 @@ test('copying a pump keeps the setup and drops the unit-specific data', () => {
     date: '2020-01-01',
     ratedFlow: 36,
     flowPercents: [70, 85, 100, 115, 130],
-    points: [{ n: 1, flowAvg: '36', p1: '1', targetFlow: 31.5, expectedHead: 33.5, expectedEff: 70, targetPercent: 70 }],
+    points: [{ n: 1, flowAvg: '36', p1: '1', targetFlow: 31.5, expectedHead: 33.5, expectedEff: 70, targetPercent: 70, media: [{ id: 'pt-photo', path: 'pm/tests/demo/rec/pt.jpg' }] }],
     signatures: { contractor: { image: 'data:image/png' } }
   });
   assert.equal(setup.pump.model, 'CP-100');
@@ -460,6 +460,7 @@ test('copying a pump keeps the setup and drops the unit-specific data', () => {
   assert.equal(setup.perf.points[0].targetFlow, 31.5);
   assert.equal(setup.perf.points[0].flowAvg, '');
   assert.equal(setup.perf.points[0].p1, '');
+  assert.deepEqual(setup.perf.points[0].media, []);
   assert.equal(setup.pumpNo, undefined);
   assert.equal(setup.serial, undefined);
   assert.equal(setup.media, undefined);

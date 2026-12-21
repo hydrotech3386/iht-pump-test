@@ -103,7 +103,7 @@
 
   function emptyPoints() {
     return [1, 2, 3, 4, 5].map(function (n) {
-      return { n: n, flowMin: '', flowMax: '', flowAvg: '', p1: '', p2: '', dh: '0', volts: '', amps: '' };
+      return { n: n, flowMin: '', flowMax: '', flowAvg: '', p1: '', p2: '', dh: '0', volts: '', amps: '', media: [] };
     });
   }
 

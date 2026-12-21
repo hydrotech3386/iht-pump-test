@@ -89,6 +89,10 @@ label.btn input,.pick input{position:absolute;inset:0;opacity:0;width:100%;heigh
 .thumbs:empty{display:none}
 .thumbs button{padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#000;aspect-ratio:1}
 .thumbs img,.thumbs video{display:block;width:100%;height:100%;object-fit:cover}
+.ptmedia{margin-left:auto;display:flex;align-items:center;gap:6px}
+.ptcam,.ptbadge{min-height:36px;padding:0 8px;border:1px solid var(--line);border-radius:10px;background:var(--field);font-size:14px;font-weight:700;line-height:1}
+.ptcam{min-width:36px}
+.ptbadge{color:var(--ok)}
 .mstat{font-size:12px;color:var(--muted);margin-top:4px}
 .mprog{height:6px;background:var(--field);border-radius:99px;overflow:hidden;margin-top:4px}
 .mprog span{display:block;height:100%;background:var(--ok)}
@@ -1028,7 +1032,7 @@ async function savePdf(rec) {
   await flush();
   const project = await get('projects', rec.projectId);
   const sets = live(await by('pumpSets', 'projectId', rec.projectId));
-  const doc = window.IHTPDF.build(rec, { project: project, pumpSets: sets, media: await mediaForPdf(rec), manufacturerCurve: rec.type === 'perf' ? await manufacturerCurveImage(rec, sets) : null });
+  const doc = window.IHTPDF.build(rec, { project: project, pumpSets: sets, media: await mediaForPdf(rec), pointMedia: rec.type === 'perf' ? await pointMediaForPdf(rec) : [], manufacturerCurve: rec.type === 'perf' ? await manufacturerCurveImage(rec, sets) : null });
   const safe = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'test';
   const name = safe((TYPE_LABEL[rec.type] || 'Test') + ' - ' + (rec.projectTitle || (project && project.name) || 'project')) + '.pdf';
   const blob = doc.output('blob');
@@ -1125,7 +1129,7 @@ async function renderTest(id, my) {
 
 function perfBody(rec, sets) {
   const set = sets.find(s => s.id === rec.pumpSetId);
-  const cards = (rec.points || []).map((pt, i) => '<div class="card" data-testid="point-card"><h2>Test ' + (i + 1) + '</h2><div class="grid">' +
+  const cards = (rec.points || []).map((pt, i) => '<div class="card" data-testid="point-card"><h2>Test ' + (i + 1) + pointMediaBar(pt, i) + '</h2><div class="grid">' +
     inputPI(i, 'flowMin', 'Flow min (m3/h)', pt.flowMin) + inputPI(i, 'flowMax', 'Flow max (m3/h)', pt.flowMax) +
     inputPI(i, 'flowAvg', 'Flow average (m3/h)', pt.flowAvg, rec) + inputPI(i, 'p1', 'Suction P1 (m)', pt.p1) +
     inputPI(i, 'p2', 'Discharge P2 (m)', pt.p2) + inputPI(i, 'dh', 'H2 − H1 (m)', pt.dh) +
@@ -1251,12 +1255,14 @@ function wireTest(rec, sets) {
     const set = sets.find(s => s.id === rec.pumpSetId);
     if (ratedEl) rec.ratedFlow = ratedEl.value.trim();
     rec.flowPercents = [...app.querySelectorAll('[data-pct]')].map(x => x.value.trim());
-    if (!rec.points || rec.points.length < 5) rec.points = C.emptyPoints();
+    await padPerfPoints(rec);
     applyFlowResult(rec, recommendationFor(rec, set));
     queueSave('records', rec);
     await flush();
     route(true);
   };
+  app.querySelectorAll('[data-point-cam]').forEach(b => b.onclick = () => openPointCapture(rec, +b.dataset.pointCam));
+  app.querySelectorAll('[data-point-media]').forEach(b => b.onclick = () => openPointMedia(rec, +b.dataset.pointMedia));
   app.querySelectorAll('[data-pi]').forEach(el => el.oninput = () => {
     rec.points[+el.dataset.pi][el.dataset.pk] = el.value;
     queueSave('records', rec);
@@ -1516,9 +1522,8 @@ async function uploadFiles() {
   }
 }
 
-async function addOwnerFile(store, owner, file, caption) {
+async function prepareMediaFile(file) {
   const isVideo = /^video\//.test(file.type) || /\.(mp4|mov|webm|m4v|3gp)$/i.test(file.name);
-  let blob, type, ext;
   if (isVideo) {
     const sizeProblem = C.videoProblem(file.size, null);
     if (sizeProblem) throw new Error(sizeProblem);
@@ -1528,24 +1533,83 @@ async function addOwnerFile(store, owner, file, caption) {
     if (!Number.isFinite(dur)) throw new Error('Could not read the length of this video. Record a shorter clip and try again.');
     const long = C.videoProblem(file.size, dur);
     if (long) throw new Error(long);
-    blob = file;
-    type = file.type || 'video/mp4';
-    ext = type.indexOf('webm') >= 0 ? '.webm' : (type.indexOf('quicktime') >= 0 ? '.mov' : '.mp4');
-  } else if (/^image\//.test(file.type) || /\.(png|jpe?g|gif|webp|heic)$/i.test(file.name)) {
-    blob = (await shrink(file, 1920, 0.82)).blob;
-    type = 'image/jpeg';
-    ext = '.jpg';
-  } else throw new Error('Choose a photo or a video.');
-  const id = uid();
-  const path = mediaPath(owner.projectId, owner.id, id + ext);
-  owner.media = owner.media || {};
-  owner.media[id] = {
-    id: id, path: path, type: type, caption: caption || '', size: blob.size,
+    const type = file.type || 'video/mp4';
+    return {
+      blob: file, type: type, isVideo: true,
+      ext: type.indexOf('webm') >= 0 ? '.webm' : (type.indexOf('quicktime') >= 0 ? '.mov' : '.mp4')
+    };
+  }
+  if (/^image\//.test(file.type) || /\.(png|jpe?g|gif|webp|heic)$/i.test(file.name)) {
+    return { blob: (await shrink(file, 1920, 0.82)).blob, type: 'image/jpeg', ext: '.jpg', isVideo: false };
+  }
+  throw new Error('Choose a photo or a video.');
+}
+function mediaRecord(file, prepared, path, caption) {
+  return {
+    id: file.id, path: path, type: prepared.type, caption: caption || '', size: prepared.blob.size,
     takenAt: file.lastModified || Date.now(), uploadedBy: (me && me.email) || '',
-    kind: isVideo ? 'video' : 'photo'
+    kind: prepared.isVideo ? 'video' : 'photo'
   };
+}
+function findMedia(owner, id) {
+  if (owner && owner.media && owner.media[id]) return owner.media[id];
+  for (const pt of (owner && owner.points) || []) {
+    const hit = ((pt && pt.media) || []).find(m => m && m.id === id);
+    if (hit) return hit;
+  }
+  return null;
+}
+function dropMediaRef(owner, id) {
+  if (owner && owner.media && owner.media[id]) {
+    const m = owner.media[id];
+    delete owner.media[id];
+    return m;
+  }
+  for (const pt of (owner && owner.points) || []) {
+    if (!pt || !Array.isArray(pt.media)) continue;
+    const i = pt.media.findIndex(m => m && m.id === id);
+    if (i >= 0) return pt.media.splice(i, 1)[0];
+  }
+  return null;
+}
+async function forgetMediaFile(store, owner, m) {
+  if (!m || !m.id) return;
+  const f = await get('files', m.id);
+  const u = blobUrls.get(m.id);
+  if (u) { URL.revokeObjectURL(u); blobUrls.delete(m.id); }
+  if (f && f.status === 'done') {
+    f.status = 'delete';
+    delete f.blob;
+    await put('files', f);
+  } else if (f) await del('files', m.id);
+  else if (m.path) await put('files', { id: m.id, ownerStore: store, ownerId: owner.id, path: m.path, type: m.type, status: 'delete' });
+}
+async function dropPointMedia(rec, points) {
+  const keep = new Set();
+  (points || []).forEach(pt => ((pt && pt.media) || []).forEach(m => { if (m && m.id) keep.add(m.id); }));
+  for (const pt of rec.points || []) {
+    for (const m of (pt && pt.media) || []) {
+      if (m && m.id && !keep.has(m.id)) await forgetMediaFile('records', rec, m);
+    }
+  }
+}
+async function padPerfPoints(rec) {
+  if (rec.points && rec.points.length >= 5) return;
+  const next = C.emptyPoints();
+  (rec.points || []).forEach((pt, i) => {
+    if (next[i] && pt) next[i] = Object.assign(next[i], pt, { n: next[i].n, media: pt.media || [] });
+  });
+  await dropPointMedia(rec, next);
+  rec.points = next;
+}
+async function addOwnerFile(store, owner, file, caption) {
+  const prepared = await prepareMediaFile(file);
+  const id = uid();
+  const path = mediaPath(owner.projectId, owner.id, id + prepared.ext);
+  owner.media = owner.media || {};
+  owner.media[id] = mediaRecord({ id: id, lastModified: file.lastModified }, prepared, path, caption);
   await put('files', {
-    id: id, ownerStore: store, ownerId: owner.id, blob: blob, path: path, type: type,
+    id: id, ownerStore: store, ownerId: owner.id, blob: prepared.blob, path: path, type: prepared.type,
     status: 'queued', progress: 0, caption: caption || ''
   });
   owner.updatedAt = Date.now();
@@ -1554,29 +1618,39 @@ async function addOwnerFile(store, owner, file, caption) {
   scheduleSync(0);
   return owner;
 }
+async function addPointFile(rec, index, file) {
+  const prepared = await prepareMediaFile(file);
+  const pt = rec.points && rec.points[index];
+  if (!pt) throw new Error('That test point is missing.');
+  const id = uid();
+  const path = mediaPath(rec.projectId, rec.id, id + prepared.ext);
+  pt.media = Array.isArray(pt.media) ? pt.media : [];
+  pt.media.push(mediaRecord({ id: id, lastModified: file.lastModified }, prepared, path, ''));
+  await put('files', {
+    id: id, ownerStore: 'records', ownerId: rec.id, blob: prepared.blob, path: path, type: prepared.type,
+    status: 'queued', progress: 0, caption: ''
+  });
+  rec.updatedAt = Date.now();
+  rec.updatedBy = (me && me.email) || '';
+  await put('records', rec);
+  scheduleSync(0);
+  return rec;
+}
 async function deleteMedia(store, owner, id) {
-  const m = owner.media && owner.media[id];
+  const m = findMedia(owner, id);
   if (!m) return;
   const word = String(m.type || '').indexOf('video/') === 0 ? 'video' : (m.kind === 'curve' ? 'curve file' : 'photo');
   if (!confirm('Delete this ' + word + '?')) return;
-  delete owner.media[id];
+  dropMediaRef(owner, id);
   if (owner.curveSource && owner.curveSource.mediaId === id) delete owner.curveSource;
   owner.updatedAt = Date.now();
   await put(store, owner);
-  const f = await get('files', id);
-  const u = blobUrls.get(id);
-  if (u) { URL.revokeObjectURL(u); blobUrls.delete(id); }
-  if (f && f.status === 'done') {
-    f.status = 'delete';
-    delete f.blob;
-    await put('files', f);
-  } else if (f) await del('files', id);
-  else if (m.path) await put('files', { id: id, ownerStore: store, ownerId: owner.id, path: m.path, type: m.type, status: 'delete' });
+  await forgetMediaFile(store, owner, m);
   scheduleSync(0);
   await route(true);
 }
 async function viewMedia(store, owner, id) {
-  const m = owner.media && owner.media[id];
+  const m = findMedia(owner, id);
   if (!m) return;
   const f = await get('files', id);
   let url = f && f.blob ? blobUrl(id, f.blob) : '';
@@ -1652,29 +1726,93 @@ function wireMedia(store, owner) {
     await route(true);
   });
 }
+async function encodeMediaItem(m) {
+  const item = { caption: m.caption, type: m.type, takenAt: m.takenAt, kind: m.kind };
+  if (String(m.type || '').indexOf('image/') === 0) {
+    const f = await get('files', m.id);
+    if (f && f.blob) {
+      try {
+        const small = await shrink(f.blob, 1200, 0.72);
+        item.dataUrl = await new Promise((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res(r.result);
+          r.onerror = () => rej(r.error);
+          r.readAsDataURL(small.blob);
+        });
+      } catch (e) { /* leave the caption off the grid if the image will not encode */ }
+    }
+  }
+  return item;
+}
 async function mediaForPdf(rec) {
   const list = Object.values(rec.media || {}).filter(m => m && m.kind !== 'curve');
   list.sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0));
   const out = [];
-  for (const m of list) {
-    const item = { caption: m.caption, type: m.type, takenAt: m.takenAt, kind: m.kind };
-    if (String(m.type || '').indexOf('image/') === 0) {
-      const f = await get('files', m.id);
-      if (f && f.blob) {
-        try {
-          const small = await shrink(f.blob, 1200, 0.72);
-          item.dataUrl = await new Promise((res, rej) => {
-            const r = new FileReader();
-            r.onload = () => res(r.result);
-            r.onerror = () => rej(r.error);
-            r.readAsDataURL(small.blob);
-          });
-        } catch (e) { /* leave the caption off the grid if the image will not encode */ }
-      }
-    }
-    out.push(item);
-  }
+  for (const m of list) out.push(await encodeMediaItem(m));
   return out;
+}
+async function pointMediaForPdf(rec) {
+  const groups = [];
+  const points = rec.points || [];
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i] || {};
+    const list = (pt.media || []).filter(Boolean).slice().sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0));
+    if (!list.length) continue;
+    const items = [];
+    for (const m of list) items.push(await encodeMediaItem(m));
+    groups.push({ n: pt.n || (i + 1), items: items });
+  }
+  return groups;
+}
+function pointMediaBar(pt, i) {
+  const n = ((pt && pt.media) || []).filter(Boolean).length;
+  return '<span class="ptmedia">' +
+    '<button type="button" class="ptcam" data-point-cam="' + i + '" data-testid="point-cam-' + i + '" aria-label="Add photo or video for test ' + (i + 1) + '">📷</button>' +
+    (n ? '<button type="button" class="ptbadge" data-point-media="' + i + '" data-testid="point-badge-' + i + '" aria-label="View media for test ' + (i + 1) + '">📷 ' + n + '</button>' : '') +
+    '</span>';
+}
+function pointMediaList(rec, index, fileMap) {
+  const pt = rec.points && rec.points[index];
+  const items = ((pt && pt.media) || []).filter(Boolean);
+  if (!items.length) return '<p class="note">No photos or videos on this point yet.</p>';
+  return '<div class="thumbs">' + items.map(m => {
+    const f = fileMap[m.id];
+    const url = f && f.blob && String(m.type || '').indexOf('image/') === 0 ? blobUrl(m.id, f.blob) : '';
+    const preview = url ? '<img src="' + esc(url) + '" alt="">' : '<div class="note" style="padding:18px 6px;text-align:center">' + esc(KIND_LABEL[m.kind] || 'File') + '</div>';
+    return '<button type="button" data-view-media="' + esc(m.id) + '" data-testid="point-media-item" aria-label="View ' + esc(KIND_LABEL[m.kind] || 'media') + '">' + preview + '</button>';
+  }).join('') + '</div>';
+}
+function openPointCapture(rec, index) {
+  const o = sheet('<h3>Test ' + (index + 1) + '</h3><p class="note" style="margin-bottom:8px">Photo or short video for this point.</p>' +
+    '<div class="pick">' +
+    '<label>Take photo<input type="file" accept="image/*" capture="environment" data-testid="point-photo"></label>' +
+    '<label>Record video<input type="file" accept="video/*" capture="environment" data-testid="point-video"></label>' +
+    '<label>Gallery<input type="file" accept="image/*,video/*" multiple data-testid="point-gallery"></label>' +
+    '</div><button class="btn ghost" id="ptCapX" type="button" style="margin-top:10px">Cancel</button>');
+  $('#ptCapX', o).onclick = () => o.remove();
+  o.querySelectorAll('input[type="file"]').forEach(input => {
+    input.onchange = async () => {
+      const files = [...input.files];
+      input.value = '';
+      o.remove();
+      await flush();
+      let failed = '';
+      for (const file of files) {
+        try { await addPointFile(rec, index, file); }
+        catch (e) { failed = e.message || 'Could not add that file'; }
+      }
+      await route(true);
+      if (failed) toast(failed);
+    };
+  });
+}
+async function openPointMedia(rec, index) {
+  const fileMap = {};
+  (await all('files')).forEach(f => { if (f && f.ownerId === rec.id) fileMap[f.id] = f; });
+  const o = sheet('<div data-testid="point-media-sheet"><h3>Test ' + (index + 1) + '</h3>' + pointMediaList(rec, index, fileMap) +
+    '<button class="btn" id="ptMedX" type="button" style="margin-top:12px">Close</button></div>');
+  $('#ptMedX', o).onclick = () => o.remove();
+  o.querySelectorAll('[data-view-media]').forEach(b => b.onclick = () => { o.remove(); viewMedia('records', rec, b.dataset.viewMedia); });
 }
 
 function scanCount(owner, kind) {
@@ -2523,7 +2661,7 @@ async function saveFlowsOnPerf(set) {
       createdBy: me && me.uid, createdAt: Date.now(), updatedAt: Date.now()
     };
   }
-  if (!rec.points || rec.points.length < 5) rec.points = C.emptyPoints();
+  await padPerfPoints(rec);
   const rated = ratedForSet(set);
   if (rated != null) rec.ratedFlow = rated;
   rec.flowPercents = percentsForSet(set).slice();

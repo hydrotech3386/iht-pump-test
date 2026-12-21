@@ -819,6 +819,75 @@ function ensure(doc, y, need) {
     }
   }
 
+  function appendPointMedia(doc, groups) {
+    const list = (groups || []).filter(function (g) { return g && g.items && g.items.length; });
+    if (!list.length) return;
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+    const cols = pageW > 250 ? 3 : 2;
+    const margin = 12;
+    const gap = 4;
+    const colW = (pageW - margin * 2 - gap * (cols - 1)) / cols;
+    const imgH = cols === 3 ? 46 : 62;
+    const cellH = imgH + 14;
+    let opened = false;
+    function newPage(continued) {
+      if (opened) footer(doc);
+      doc.addPage();
+      opened = true;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(14);
+      doc.setTextColor(20);
+      doc.text(continued ? 'Test point photos (continued)' : 'Test point photos', margin, 16);
+      return 22;
+    }
+    let y = newPage(false);
+    list.forEach(function (group) {
+      const photos = [];
+      let videos = 0;
+      (group.items || []).forEach(function (m) {
+        if (!m) return;
+        if (String(m.type || '').indexOf('video/') === 0) videos += 1;
+        else if (m.dataUrl && String(m.type || '').indexOf('image/') === 0) photos.push(m);
+      });
+      if (!photos.length && !videos) return;
+      if (y + 10 > pageH - 16) y = newPage(true);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(20);
+      doc.text('Point ' + txt(group.n), margin, y);
+      y += 6;
+      let col = 0;
+      photos.forEach(function (ph) {
+        if (col === 0 && y + cellH > pageH - 16) y = newPage(true);
+        const x = margin + col * (colW + gap);
+        try { doc.addImage(ph.dataUrl, 'JPEG', x, y, colW, imgH); }
+        catch (e) { /* a bad image still leaves its label */ }
+        doc.setDrawColor(180);
+        doc.setLineWidth(0.15);
+        doc.rect(x, y, colW, imgH);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(20);
+        doc.text('Point ' + txt(group.n), x, y + imgH + 4);
+        col += 1;
+        if (col === cols) { col = 0; y += cellH; }
+      });
+      if (col !== 0) y += cellH;
+      if (videos) {
+        if (y + 6 > pageH - 16) y = newPage(true);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(20);
+        doc.text('Point ' + txt(group.n) + ': ' + videos + (videos === 1 ? ' video' : ' videos'), margin, y);
+        y += 8;
+      } else {
+        y += 4;
+      }
+    });
+    footer(doc);
+  }
+
   function appendMedia(doc, items) {
     const photos = [];
     const videos = [];
@@ -894,6 +963,7 @@ function ensure(doc, y, need) {
     else if (rec.type === 'vib') doc = vibDoc(rec, ctx);
     else if (rec.type === 'earth') doc = earthDoc(rec, ctx);
     else throw new Error('Unknown test type');
+    appendPointMedia(doc, ctx.pointMedia || []);
     appendMedia(doc, ctx.media || []);
     return doc;
   }
