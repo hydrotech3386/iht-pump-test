@@ -473,6 +473,35 @@ test('a pump set quantity numbers the pumps, and an older set keeps its pump num
   assert.deepEqual(calc.pumpUnits({}), ['1']);
 });
 
+test('a typed head back-calculates discharge P2 and round-trips to 2 decimals', () => {
+  const equalSpec = { suctionDia: '100', dischargeDia: '100', motorPf: '0.85', motorEff: '0.90', inverterEff: '0.97' };
+  const point = { flowAvg: '36', p1: '1', p2: '21', dh: '0.5', volts: '400', amps: '10' };
+  const equal = calc.p2ForHead(point, equalSpec, '22.50');
+  assert.equal(equal.ok, true);
+  assert.equal(equal.p2, '23');
+  const afterEqual = calc.calcPoint(Object.assign({}, point, { p2: equal.p2 }), equalSpec);
+  assert.equal(Number(afterEqual.head).toFixed(2), '22.50');
+
+  const unevenSpec = { suctionDia: '200', dischargeDia: '100', motorPf: '0.86', motorEff: '92', inverterEff: '98' };
+  const uneven = { flowAvg: '100', p1: '2', p2: '30', dh: '0.4', volts: '415', amps: '18' };
+  const typed = calc.p2ForHead(uneven, unevenSpec, '29.00');
+  assert.equal(typed.ok, true);
+  const afterUneven = calc.calcPoint(Object.assign({}, uneven, { p2: typed.p2 }), unevenSpec);
+  assert.equal(Number(afterUneven.head).toFixed(2), '29.00');
+  assert.equal(uneven.p1, '2');
+  assert.equal(uneven.dh, '0.4');
+
+  const missingP1 = calc.p2ForHead({ flowAvg: '36', p1: '', p2: '21', dh: '0.5' }, equalSpec, '22.50');
+  assert.equal(missingP1.ok, false);
+  assert.equal(missingP1.hint, 'enter P1');
+  const missingFlow = calc.p2ForHead({ flowAvg: '', p1: '1', p2: '21', dh: '0.5' }, equalSpec, '22.50');
+  assert.equal(missingFlow.ok, false);
+  assert.equal(missingFlow.hint, 'enter flow');
+  const missingDia = calc.p2ForHead(point, { motorPf: '0.85' }, '22.50');
+  assert.equal(missingDia.ok, false);
+  assert.equal(missingDia.hint, 'enter pipe dia');
+});
+
 test('alignment tolerance and bearing temperature limit', () => {
   assert.equal(calc.ALIGN_TOL_MM, 0.25);
   assert.equal(calc.TEMP_LIMIT_C, 70);
