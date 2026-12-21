@@ -144,7 +144,8 @@ details.fold[open]>summary{margin-bottom:8px}
 .mark-pages{display:flex;align-items:center;gap:8px;padding:0 12px 8px}
 .mark-pages .in{min-height:40px;width:auto}
 .mark-preview{display:block;width:100%;height:auto;background:#fff;border-radius:10px;margin:8px 0}
-#origCurve:empty{display:none}
+#origCurve:empty,#perfOrigCurve:empty{display:none}
+#perfOrigCard>details.fold{margin-top:4px;border-top:0}
 </style>
 </head>
 <body>
@@ -1072,6 +1073,7 @@ function paintResults(rec, sets) {
 }
 function refreshCalcs(rec, sets) {
   paintResults(rec, sets);
+  schedulePerfCurve(rec, sets);
 }
 
 async function renderTest(id, my) {
@@ -1101,7 +1103,10 @@ async function renderTest(id, my) {
   wireTest(rec, sets);
   wireMedia('records', rec);
   mountPads(rec);
-  if (rec.type === 'perf') refreshCalcs(rec, sets);
+  if (rec.type === 'perf') {
+    refreshCalcs(rec, sets);
+    paintPerfCurve(rec, sets);
+  }
   $('#pdf').onclick = () => savePdf(rec).catch(e => toast(e.message));
   $('#delRec').onclick = async () => {
     if (!confirm('Delete this test?')) return;
@@ -1132,6 +1137,7 @@ function perfBody(rec, sets) {
     '<p class="note">Serial is for this pump only. The make, motor and curve stay on the pump set.</p>' +
     '<p class="note" id="spec" style="margin-top:8px">' + esc(specBlurb(set)) + '</p></div>' +
     '<div class="card" id="perfResultsCard" data-testid="live-results"><h2>Results</h2><div id="perfResults"></div></div>' +
+    perfOrigCard(rec, set) +
     recoHtml(rec, set) +
     '<p class="note">Grey cells on the paper form are the measured values. Results use g = 9.81 for velocity head and water power. Only average flow is used. Min and max are recorded and not calculated. Target flow is the recommended test point, separate from the measured average.</p>' +
     cards;
@@ -1220,7 +1226,7 @@ function wireTest(rec, sets) {
     queueSave('records', rec);
     const spec = $('#spec');
     if (spec) spec.textContent = specBlurb(sets.find(s => s.id === rec.pumpSetId));
-    if (rec.type === 'perf') { refreshCalcs(rec, sets); drawReco(rec, sets); }
+    if (rec.type === 'perf') { refreshCalcs(rec, sets); drawReco(rec, sets); paintPerfCurve(rec, sets); }
   });
   const ratedEl = $('#ratedFlow');
   if (ratedEl) ratedEl.oninput = () => {
@@ -2202,11 +2208,6 @@ function overlayMeasured(rec, set) {
     return { n: (pt && pt.n) || (i + 1), flow: q, head: r.head };
   }).filter(Boolean);
 }
-async function latestPerfForSet(set) {
-  const recs = live(await by('records', 'projectId', set.projectId)).filter(r => r.type === 'perf' && r.pumpSetId === set.id);
-  recs.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  return recs[0] || null;
-}
 async function paintCurveCard(set) {
   const box = $('#origCurve');
   const mark = curveMarkOf(set);
@@ -2216,7 +2217,62 @@ async function paintCurveCard(set) {
     box.innerHTML = '<p class="note">This curve file is not on this phone yet. Open it again when you have signal.</p>';
     return;
   }
-  const rec = await latestPerfForSet(set);
+  await window.IHTMark.paintHost(box, {
+    blob: loaded.blob,
+    src: loaded.src,
+    mark: mark,
+    targets: overlayTargets(set),
+    measured: []
+  });
+}
+function perfOrigLabel(rec) {
+  return 'Original curve – Pump ' + String((rec && rec.pumpNo) || '1');
+}
+function perfOrigCard(rec, set) {
+  const mark = set && curveMarkOf(set);
+  const title = perfOrigLabel(rec);
+  if (!mark) {
+    return '<div class="card" id="perfOrigCard" data-testid="perf-orig-card"><h2 id="perfOrigTitle">' + esc(title) + '</h2>' +
+      '<p class="note" data-testid="perf-orig-note">Mark the original curve on the pump set page to see readings here.</p></div>';
+  }
+  return '<div class="card" id="perfOrigCard" data-testid="perf-orig-card"><h2 id="perfOrigTitle">' + esc(title) + '</h2>' +
+    '<details class="fold" data-testid="perf-orig-fold"><summary>Show curve</summary>' +
+    '<div id="perfOrigCurve"></div></details></div>';
+}
+let perfOrigTimer = 0;
+let perfOrigPaint = 0;
+function schedulePerfCurve(rec, sets) {
+  clearTimeout(perfOrigTimer);
+  perfOrigTimer = setTimeout(() => { paintPerfCurve(rec, sets); }, 80);
+}
+async function paintPerfCurve(rec, sets) {
+  const card = $('#perfOrigCard');
+  if (!card || !rec) return;
+  const set = (sets || []).find(s => s.id === rec.pumpSetId);
+  const title = perfOrigLabel(rec);
+  const mark = set && curveMarkOf(set);
+  if (!mark) {
+    card.innerHTML = '<h2 id="perfOrigTitle">' + esc(title) + '</h2>' +
+      '<p class="note" data-testid="perf-orig-note">Mark the original curve on the pump set page to see readings here.</p>';
+    return;
+  }
+  if (!$('#perfOrigCurve', card)) {
+    card.innerHTML = '<h2 id="perfOrigTitle">' + esc(title) + '</h2>' +
+      '<details class="fold" data-testid="perf-orig-fold"><summary>Show curve</summary>' +
+      '<div id="perfOrigCurve"></div></details>';
+  } else {
+    const heading = $('#perfOrigTitle', card);
+    if (heading) heading.textContent = title;
+  }
+  const box = $('#perfOrigCurve', card);
+  if (!box) return;
+  const token = ++perfOrigPaint;
+  const loaded = await loadCurveBlob(set);
+  if (token !== perfOrigPaint || !$('#perfOrigCurve')) return;
+  if (!loaded) {
+    box.innerHTML = '<p class="note">This curve file is not on this phone yet. Open it again when you have signal.</p>';
+    return;
+  }
   await window.IHTMark.paintHost(box, {
     blob: loaded.blob,
     src: loaded.src,
@@ -2495,6 +2551,7 @@ function drawReco(rec, sets) {
     const rated = ratedOf(rec, set);
     shown.textContent = rated == null ? 'Rated flow not set' : ('Rated flow ' + rated + ' m3/h');
   }
+  schedulePerfCurve(rec, sets);
 }
 function recoHtml(rec, set) {
   const perc = percentsOf(rec);

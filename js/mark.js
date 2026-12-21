@@ -486,7 +486,9 @@
   async function paintHost(host, opts) {
     if (!host) return;
     opts = opts || {};
-    host.innerHTML = '<p class="note">Opening the curve…</p>';
+    if (!host.querySelector('[data-testid="original-curve"]')) {
+      host.innerHTML = '<p class="note">Opening the curve…</p>';
+    }
     try {
       const page = await renderCurvePage(opts.blob, opts.src, opts.mark && opts.mark.page);
       const painted = paintMarkedCanvas(page.canvas, opts.mark, opts.targets, opts.measured);
