@@ -1048,7 +1048,7 @@ async function savePdf(rec) {
 }
 
 let perfView = 'key';
-const KEY_RESULT_COLS = ['n', 'avg', 'head', 'amps', 'volts', 'water', 'input', 'pump', 'ratedEff', 'deviation'];
+const KEY_RESULT_COLS = ['n', 'avg', 'head', 'amps', 'water', 'input', 'pump', 'ratedEff', 'deviation'];
 const EDIT_RESULT_COLS = { avg: 'flowAvg', head: 'p2', amps: 'amps', volts: 'volts' };
 function resultCols(table) {
   const all = table.columns.concat(table.liveColumns || []);

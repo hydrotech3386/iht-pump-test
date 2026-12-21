@@ -664,7 +664,7 @@
     { key: 'v2', label: 'V2 m/s' },
     { key: 'vh', label: 'Vel. head' },
     { key: 'head', label: 'Total head', keyLabel: 'Head', keyView: true },
-    { key: 'volts', label: 'Volt', keyView: true, meas: true },
+    { key: 'volts', label: 'Volt', meas: true },
     { key: 'amps', label: 'Amp', keyView: true, meas: true },
     { key: 'water', label: 'Water kW', keyView: true },
     { key: 'input', label: 'Input kW', keyView: true },

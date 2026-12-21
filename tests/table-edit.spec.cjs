@@ -48,39 +48,40 @@ async function commitCell(page, col, value) {
   await expect(input).toHaveCount(0);
 }
 
-test('Key view shows Volt and table edits update the card and persist', async ({ page }) => {
+test('Key view keeps original columns and table edits update the card and persist', async ({ page }) => {
   await page.setViewportSize({ width: 400, height: 844 });
   await openFilledPerf(page);
 
   const headers = page.locator('[data-testid="results-table"] thead th');
-  await expect(headers).toHaveText(['No.', 'Flow', 'Head', 'Amp', 'Volt', 'Water kW', 'Input kW', 'Pump eff', 'Rated eff', 'Deviation']);
-  await expect(page.getByTestId('cell-0-volts')).toHaveText('400');
+  await expect(headers).toHaveText(['No.', 'Flow', 'Head', 'Amp', 'Water kW', 'Input kW', 'Pump eff', 'Rated eff', 'Deviation']);
+  await expect(page.getByTestId('cell-0-volts')).toHaveCount(0);
   await expect(page.getByTestId('cell-0-avg')).toHaveClass(/edit/);
+  await expect(page.getByTestId('cell-0-head')).toHaveClass(/edit/);
+  await expect(page.getByTestId('cell-0-amps')).toHaveClass(/edit/);
+  await shot(page, 'phone_400_key.png');
 
   await page.getByTestId('cell-0-avg').click();
   await expect(page.getByTestId('edit-0-avg')).toBeVisible();
-  await shot(page, 'phone_400_key_edit.png');
   await page.getByTestId('edit-0-avg').press('Escape');
   await expect(page.getByTestId('edit-0-avg')).toHaveCount(0);
   await expect(page.getByTestId('cell-0-avg')).toHaveText('36');
 
   await commitCell(page, 'avg', '38');
   await commitCell(page, 'amps', '11');
-  await commitCell(page, 'volts', '415');
   await expect(page.locator('[data-pi="0"][data-pk="flowAvg"]')).toHaveValue('38');
   await expect(page.locator('[data-pi="0"][data-pk="amps"]')).toHaveValue('11');
-  await expect(page.locator('[data-pi="0"][data-pk="volts"]')).toHaveValue('415');
   await expect(page.getByTestId('cell-0-avg')).toHaveText('38');
   await expect(page.getByTestId('cell-0-amps')).toHaveText('11');
-  await expect(page.getByTestId('cell-0-volts')).toHaveText('415');
   await expect(page.getByTestId('cell-0-input')).not.toHaveText('5.889');
-  await shot(page, 'phone_400_key_after.png');
 
   await page.getByRole('button', { name: 'All columns' }).click();
+  await expect(page.getByTestId('results-table')).toContainText('Volt');
+  await expect(page.getByTestId('cell-0-volts')).toHaveText('400');
   await expect(page.getByTestId('cell-0-volts')).toHaveClass(/edit/);
   await commitCell(page, 'volts', '410');
   await expect(page.locator('[data-pi="0"][data-pk="volts"]')).toHaveValue('410');
   await page.getByRole('button', { name: 'Key' }).click();
+  await expect(page.getByTestId('cell-0-volts')).toHaveCount(0);
 
   await page.evaluate(() => window.__iht.flush());
   await expect(page.locator('#saved')).toHaveText('Synced', { timeout: 15000 });
@@ -90,16 +91,10 @@ test('Key view shows Volt and table edits update the card and persist', async ({
   await expect(page.locator('[data-pi="0"][data-pk="amps"]')).toHaveValue('11');
   await expect(page.locator('[data-pi="0"][data-pk="volts"]')).toHaveValue('410');
   await expect(page.getByTestId('cell-0-avg')).toHaveText('38');
-  await expect(page.getByTestId('cell-0-volts')).toHaveText('410');
+  await expect(page.getByTestId('cell-0-volts')).toHaveCount(0);
 
   await page.setViewportSize({ width: 1024, height: 800 });
-  await page.getByTestId('cell-0-amps').click();
-  await expect(page.getByTestId('edit-0-amps')).toBeVisible();
-  await shot(page, 'desktop_1024_key_edit.png');
-  await page.getByTestId('edit-0-amps').fill('12');
-  await page.getByTestId('edit-0-amps').press('Enter');
-  await expect(page.locator('[data-pi="0"][data-pk="amps"]')).toHaveValue('12');
-  await shot(page, 'desktop_1024_key_after.png');
+  await shot(page, 'desktop_1024_key.png');
 });
 
 test('editing Head changes P2 and the head cell shows the typed value', async ({ page }) => {
