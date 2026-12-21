@@ -832,6 +832,68 @@
     return { columns: PERF_COLUMNS, liveColumns: LIVE_COLUMNS, rows: rows };
   }
 
+  function displayedHead(point, spec) {
+    const r = calcPoint(point, resolvePerformanceSpec(spec));
+    if (r.head === null || !Number.isFinite(r.head)) return '';
+    return Number(r.head).toFixed(2);
+  }
+
+  /* Head is linear in P2: H = (P2 - P1) + (H2 - H1) + (V2^2 - V1^2) / (2g).
+     Velocity depends on flow and pipe diameters, not on P2, so
+     P2 = H + P1 - (H2 - H1) - velocity head. A typed P2 is kept only when
+     calcPoint shows the same head to 2 decimals. */
+  function p2ForHead(point, spec, targetHead) {
+    point = point || {};
+    const h = num(targetHead);
+    if (h === null) return { ok: false, p2: '', hint: 'enter a number' };
+    const p1 = num(point.p1);
+    const dh = num(point.dh);
+    const q = num(point.flowAvg);
+    if (p1 === null) return { ok: false, p2: '', hint: 'enter P1' };
+    if (dh === null) return { ok: false, p2: '', hint: 'enter H2-H1' };
+    if (q === null) return { ok: false, p2: '', hint: 'enter flow' };
+    const used = resolvePerformanceSpec(spec);
+    const v1 = velocity(q, used.suctionDia);
+    const v2 = velocity(q, used.dischargeDia);
+    if (v1 === null || v2 === null) return { ok: false, p2: '', hint: 'enter pipe dia' };
+    const vh = (v2 * v2 - v1 * v1) / (2 * G);
+    const want = Number(h).toFixed(2);
+    const exact = h + p1 - dh - vh;
+
+    function matches(p2s) {
+      return displayedHead(Object.assign({}, point, { p2: p2s }), used) === want;
+    }
+
+    const tried = {};
+    function consider(p2s) {
+      if (p2s === '' || tried[p2s]) return null;
+      tried[p2s] = true;
+      return matches(p2s) ? p2s : null;
+    }
+
+    for (let d = 2; d <= 8; d++) {
+      const hit = consider(String(Number(exact.toFixed(d))));
+      if (hit !== null) return { ok: true, p2: hit, hint: '' };
+    }
+    const full = consider(String(exact));
+    if (full !== null) return { ok: true, p2: full, hint: '' };
+
+    let lo = exact - 1;
+    let hi = exact + 1;
+    for (let i = 0; i < 48; i++) {
+      const mid = (lo + hi) / 2;
+      const shown = displayedHead(Object.assign({}, point, { p2: mid }), used);
+      if (!shown) break;
+      if (shown === want) {
+        const hit = consider(String(mid)) || consider(String(Number(mid.toFixed(8))));
+        if (hit !== null) return { ok: true, p2: hit, hint: '' };
+      }
+      if (Number(shown) < Number(want)) lo = mid;
+      else hi = mid;
+    }
+    return { ok: false, p2: '', hint: 'cannot solve P2' };
+  }
+
   /* Manual calibration of a manufacturer curve image. Two flow-axis marks
      and two head-axis marks, each with the value printed on the chart.
      Linear axes. The fit is affine, so a slightly rotated or skewed photo
@@ -969,6 +1031,7 @@
     pipeAreaM2: pipeAreaM2,
     velocity: velocity,
     calcPoint: calcPoint,
+    p2ForHead: p2ForHead,
     resolvePerformanceSpec: resolvePerformanceSpec,
     selectPowerFactor: selectPowerFactor,
     readMotorPlate: readMotorPlate,
