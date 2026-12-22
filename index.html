@@ -524,8 +524,15 @@ async function route(keepScroll) {
     $('#reload').onclick = () => location.reload();
   }
 }
-addEventListener('hashchange', () => route());
+let suppressHashRoute = false;
+addEventListener('hashchange', () => { if (!suppressHashRoute) route(); });
 const go = h => { location.hash = h; };
+async function showHash(h, keepScroll) {
+  suppressHashRoute = true;
+  if ((location.hash || '#/') !== h) location.hash = h;
+  try { await route(keepScroll); }
+  finally { setTimeout(() => { suppressHashRoute = false; }, 0); }
+}
 function head(title, back) {
   return '<header><div class="hrow">' + (back ? '<button class="hback" id="bk" aria-label="Back">‹</button>' : '') +
     '<h1' + (back ? '' : ' class="brand"') + '>' + esc(title) + '</h1><span class="saved" id="saved"></span>' +
@@ -775,6 +782,74 @@ async function newSet(project) {
   scheduleSync();
   go('#/s/' + project.id + '/' + s.id);
 }
+function freshSignatures() {
+  return {
+    contractor: { name: (me && me.name) || '', company: COMPANY, date: today(), image: '' },
+    witness: { name: '', company: '', date: '', image: '' },
+    lap: { name: '', company: 'Lembaga Air Perak', date: '', image: '' }
+  };
+}
+function sameUnit(rec, setId, pumpNo) {
+  return !!rec && String(rec.pumpSetId || '') === String(setId || '') && String(rec.pumpNo || '1') === String(pumpNo || '1');
+}
+function filledText(v) { return String(v == null ? '' : v).trim() !== ''; }
+/* Pump-specific work on this record. Shared setup (targets, curve) does not count. */
+function hasUnitData(rec) {
+  if (!rec) return false;
+  if (filledText(rec.serial) || filledText(rec.remarks)) return true;
+  if (rec.media && Object.keys(rec.media).length) return true;
+  const sigs = rec.signatures || {};
+  for (const key of Object.keys(sigs)) if (sigs[key] && filledText(sigs[key].image)) return true;
+  if (rec.type === 'perf') {
+    for (const pt of rec.points || []) {
+      if (!pt) continue;
+      if (['flowMin', 'flowMax', 'flowAvg', 'p1', 'p2', 'volts', 'amps'].some(k => filledText(pt[k]))) return true;
+      if (filledText(pt.dh) && String(pt.dh).trim() !== '0') return true;
+      if (Array.isArray(pt.media) && pt.media.length) return true;
+    }
+  }
+  if (rec.type === 'align') {
+    for (const axis of ['parallel', 'angular']) {
+      const block = rec[axis] || {};
+      for (const pt of Object.keys(block)) {
+        const cell = block[pt] || {};
+        if (filledText(cell.top) || filledText(cell.side)) return true;
+      }
+    }
+  }
+  return false;
+}
+async function findUnitRecord(projectId, type, setId, pumpNo) {
+  const recs = live(await by('records', 'projectId', projectId))
+    .filter(r => r.type === type && sameUnit(r, setId, pumpNo))
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || (b.createdAt || 0) - (a.createdAt || 0));
+  return recs[0] || null;
+}
+async function createUnitRecord(fromRec, setId, pumpNo) {
+  const project = await get('projects', fromRec.projectId);
+  const rec = {
+    id: uid(), projectId: fromRec.projectId, type: fromRec.type, date: today(),
+    projectTitle: (project && project.name) || fromRec.projectTitle || '',
+    location: (project && project.site) || fromRec.location || '',
+    consultant: '', remarks: '',
+    pumpSetId: setId, pumpNo: String(pumpNo || '1'), serial: '',
+    signatures: freshSignatures(),
+    createdBy: me.uid, createdAt: Date.now(), updatedAt: Date.now()
+  };
+  if (fromRec.type === 'perf') {
+    const setup = C.copyPumpSetup(null, fromRec);
+    rec.points = setup.perf.points;
+    if (setup.perf.ratedFlow !== '' && setup.perf.ratedFlow != null) rec.ratedFlow = setup.perf.ratedFlow;
+    if (setup.perf.flowPercents) rec.flowPercents = setup.perf.flowPercents;
+  }
+  if (fromRec.type === 'align') {
+    const blank = () => ({ A: { top: '', side: '' }, B: { top: '', side: '' }, C: { top: '', side: '' }, D: { top: '', side: '' } });
+    rec.parallel = blank(); rec.angular = blank();
+  }
+  await put('records', rec);
+  scheduleSync();
+  return rec;
+}
 async function newRecord(project, type, vibCount) {
   const sets = live(await by('pumpSets', 'projectId', project.id));
   const rec = {
@@ -783,11 +858,7 @@ async function newRecord(project, type, vibCount) {
     pumpSetId: sets[0] ? sets[0].id : '',
     pumpNo: '1',
     serial: '',
-    signatures: {
-      contractor: { name: me.name || '', company: COMPANY, date: today(), image: '' },
-      witness: { name: '', company: '', date: '', image: '' },
-      lap: { name: '', company: 'Lembaga Air Perak', date: '', image: '' }
-    },
+    signatures: freshSignatures(),
     createdBy: me.uid, createdAt: Date.now(), updatedAt: Date.now()
   };
   if (type === 'perf') {
@@ -1333,15 +1404,32 @@ function wireTest(rec, sets) {
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   };
-  app.querySelectorAll('#pumpPick [data-unit]').forEach(btn => btn.onclick = () => {
+  app.querySelectorAll('#pumpPick [data-unit]').forEach(btn => btn.onclick = async () => {
     const u = splitUnit(btn.dataset.unit);
-    rec.pumpSetId = u.setId;
-    rec.pumpNo = u.no;
-    markUnit(btn);
-    queueSave('records', rec);
-    const spec = $('#spec');
-    if (spec) spec.textContent = specBlurb(sets.find(s => s.id === rec.pumpSetId));
-    if (rec.type === 'perf') { refreshCalcs(rec, sets); drawReco(rec, sets); paintPerfCurve(rec, sets); }
+    if (sameUnit(rec, u.setId, u.no)) return;
+    btn.disabled = true;
+    try {
+      await flush();
+      const current = await get('records', rec.id) || rec;
+      const existing = await findUnitRecord(current.projectId, current.type, u.setId, u.no);
+      if (existing && existing.id !== current.id) {
+        await showHash('#/t/' + existing.id, true);
+        return;
+      }
+      if (!hasUnitData(current)) {
+        current.pumpSetId = u.setId;
+        current.pumpNo = u.no;
+        queueSave('records', current);
+        await flush();
+        await route(true);
+        return;
+      }
+      const created = await createUnitRecord(current, u.setId, u.no);
+      await showHash('#/t/' + created.id, true);
+    } catch (e) {
+      btn.disabled = false;
+      toast(e.message || 'Could not open that pump');
+    }
   });
   const ratedEl = $('#ratedFlow');
   if (ratedEl) ratedEl.oninput = () => {
