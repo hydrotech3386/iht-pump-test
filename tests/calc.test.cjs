@@ -107,7 +107,8 @@ test('a rated flow with no curve still gives the five percentage points', () => 
 
 test('video limits reject a huge file and a long clip', () => {
   assert.equal(calc.videoProblem(10 * 1024 * 1024, 90), '');
-  assert.equal(calc.videoProblem(calc.VIDEO_MAX_BYTES, 122), '');
+  assert.equal(calc.videoProblem(calc.VIDEO_MAX_BYTES - 1, 122), '');
+  assert.match(calc.videoProblem(calc.VIDEO_MAX_BYTES, 10), /100 MB/);
   assert.match(calc.videoProblem(calc.VIDEO_MAX_BYTES + 1, 10), /100 MB/);
   assert.match(calc.videoProblem(1000, 180), /shorter clip/);
 });

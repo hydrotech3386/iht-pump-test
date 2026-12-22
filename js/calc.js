@@ -1009,7 +1009,7 @@
   }
 
   function videoProblem(size, durationSec) {
-    if (typeof size === 'number' && size > VIDEO_MAX_BYTES) {
+    if (typeof size === 'number' && size >= VIDEO_MAX_BYTES) {
       return 'This video is over 100 MB (' + (size / 1048576).toFixed(0) + ' MB). Record a shorter clip.';
     }
     if (typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > VIDEO_MAX_SECONDS) {

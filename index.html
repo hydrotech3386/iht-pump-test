@@ -29,9 +29,10 @@ header{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:2px
 .hrow h1{flex:1;min-width:0;margin:0;font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hrow h1.brand{color:var(--red);padding-left:8px}
 .hback{width:44px;height:44px;flex:none;border:0;background:none;font-size:26px;line-height:1;border-radius:10px}
-.saved{flex:none;font-size:12px;color:var(--ok);padding-right:4px}
+.saved{flex:none;max-width:48%;font-size:12px;color:var(--ok);padding-right:4px;text-align:right;line-height:1.2}
 .saved.busy{color:var(--muted)}
 .saved.off{color:var(--warn)}
+.saved.tap{cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 .hbtn{flex:none;min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:none;font-size:13px;font-weight:600}
 main{padding:12px;padding-bottom:calc(28px + env(safe-area-inset-bottom));max-width:720px;margin:0 auto}
 .card{background:var(--card);border-radius:var(--r);padding:14px;margin-bottom:12px}
@@ -89,6 +90,13 @@ label.btn input,.pick input{position:absolute;inset:0;opacity:0;width:100%;heigh
 .thumbs:empty{display:none}
 .thumbs button{padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#000;aspect-ratio:1}
 .thumbs img,.thumbs video{display:block;width:100%;height:100%;object-fit:cover}
+.ptfiles{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.ptfile{display:grid;grid-template-columns:88px 1fr;gap:10px;align-items:start}
+.ptfile>button{padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#000;aspect-ratio:1}
+.ptfile img,.ptfile video{display:block;width:100%;height:100%;object-fit:cover}
+.ptfile .note{padding:18px 6px;text-align:center}
+.ptfilemeta .rowbtns{margin-top:6px}
+.ptfilemeta .btn{min-height:40px}
 .ptmedia{margin-left:auto;display:flex;align-items:center;gap:6px}
 .ptcam,.ptbadge{min-height:36px;padding:0 8px;border:1px solid var(--line);border-radius:10px;background:var(--field);font-size:14px;font-weight:700;line-height:1}
 .ptcam{min-width:36px}
@@ -249,7 +257,9 @@ const by = (s, ix, v) => req(s, 'readonly', o => o.index(ix).getAll(v));
 const isDirty = rec => !!rec && (!rec.syncedAt || (rec.updatedAt || 0) > rec.syncedAt || rec.deleted);
 
 /* ---------- Cloud: Firebase, or an in-memory stand-in for tests ---------- */
-let cloud, me = null, online = false, syncErr = '', pendingN = 0, syncT = null;
+let cloud, me = null, online = false, syncErr = '', pendingN = 0, failedN = 0, failedHint = '', syncT = null;
+let pushing = false, syncAgain = false, uploading = false, uploadAgain = false;
+const UPLOAD_TRIES = 3;
 function createMemoryCloud(seed, documents) {
   const data = { 'pm/projects': clone(seed), 'pm/tests/pumpSets': {}, 'pm/tests/records': {}, 'pm/documents': clone(documents || {}) };
   const children = [];
@@ -260,7 +270,20 @@ function createMemoryCloud(seed, documents) {
     files: {},
     calls: [],
     handlers: {},
+    uploadStarts: {},
+    uploadDelay: 0,
+    uploadError: null,
+    uploadHold: null,
+    _releaseUploads: null,
     setOnline(v) { this.online = v; conns.forEach(cb => cb(v)); },
+    holdUploads() {
+      this.uploadHold = new Promise(r => { this._releaseUploads = r; });
+    },
+    releaseUploads() {
+      if (this._releaseUploads) this._releaseUploads();
+      this.uploadHold = null;
+      this._releaseUploads = null;
+    },
     listenValue(path, cb) { values.push({ path, cb }); cb(clone(data[path] || {})); },
     listenChildren(path, hnd) {
       children.push({ path, hnd });
@@ -283,11 +306,24 @@ function createMemoryCloud(seed, documents) {
     },
     async upload(path, blob, contentType, onProgress) {
       if (!this.online) { const e = new Error('offline'); e.code = 'OFFLINE'; throw e; }
+      this.uploadStarts[path] = (this.uploadStarts[path] || 0) + 1;
+      if (this.uploadHold) await this.uploadHold;
+      if (this.uploadDelay) await new Promise(r => setTimeout(r, this.uploadDelay));
+      if (this.uploadError) {
+        const e = new Error(this.uploadError.message || 'Upload failed');
+        e.code = this.uploadError.code || 'storage/unknown';
+        throw e;
+      }
       if (onProgress) { onProgress(20); onProgress(65); onProgress(100); }
       this.files[path] = { contentType: contentType, size: blob.size, blob: blob };
     },
     async removeFile(path) {
       if (!this.online) { const e = new Error('offline'); e.code = 'OFFLINE'; throw e; }
+      if (!this.files[path]) {
+        const e = new Error('Object not found');
+        e.code = 'storage/object-not-found';
+        throw e;
+      }
       delete this.files[path];
     },
     async download(path) {
@@ -314,6 +350,7 @@ function createFirebaseCloud() {
       auth = firebase.auth();
       fdb = firebase.database();
       fst = firebase.storage();
+      if (typeof fst.setMaxUploadRetryTime === 'function') fst.setMaxUploadRetryTime(60000);
       this.auth = auth;
     },
     onAuth(cb) { auth.onAuthStateChanged(cb); },
@@ -340,9 +377,25 @@ function createFirebaseCloud() {
     async upload(path, blob, contentType, onProgress) {
       const task = fst.ref(path).put(blob, { contentType: contentType || blob.type || 'application/octet-stream' });
       await new Promise((res, rej) => {
+        let last = Date.now();
+        let settled = false;
+        const finish = (fn, arg) => {
+          if (settled) return;
+          settled = true;
+          clearInterval(stall);
+          fn(arg);
+        };
+        const stall = setInterval(() => {
+          if (Date.now() - last < 60000) return;
+          try { task.cancel(); } catch (_) {}
+          const e = new Error('Upload stalled');
+          e.code = 'storage/retry-limit-exceeded';
+          finish(rej, e);
+        }, 4000);
         task.on('state_changed', snap => {
+          last = Date.now();
           if (onProgress && snap.totalBytes) onProgress(Math.round(100 * snap.bytesTransferred / snap.totalBytes));
-        }, rej, () => res());
+        }, e => finish(rej, e), () => finish(res));
       });
       try { return await task.snapshot.ref.getDownloadURL(); }
       catch (e) { return ''; }
@@ -398,8 +451,9 @@ async function mergeRemote(store, id, val) {
   await put(store, next);
   remoteChanged();
 }
-function startSync() {
-  resetStuckUploads().catch(e => console.warn(e));
+async function startSync() {
+  try { await resetStuckUploads(); }
+  catch (e) { console.warn(e); }
   cloud.listenValue('pm/projects', allProjects => { replaceProjects(allProjects).then(remoteChanged).catch(e => console.warn(e)); });
   cloud.listenValue('pm/documents', allDocs => { replaceDocuments(allDocs).catch(e => console.warn(e)); });
   ['pumpSets', 'records'].forEach(store => {
@@ -413,10 +467,20 @@ function startSync() {
   scanPending();
 }
 async function scanPending() {
-  let n = 0;
+  let n = 0, failed = 0, hint = '';
   for (const s of ['pumpSets', 'records']) for (const o of await all(s)) if (isDirty(o)) n++;
-  for (const f of await all('files')) if (f && f.status !== 'done') n++;
+  for (const f of await all('files')) {
+    if (!f || f.status === 'done') continue;
+    if (f.status === 'failed') {
+      failed++;
+      if (!hint) hint = f.error || 'A file failed to upload';
+      continue;
+    }
+    n++;
+  }
   pendingN = n;
+  failedN = failed;
+  failedHint = hint;
   paintStatus();
 }
 function paintStatus() {
@@ -426,40 +490,98 @@ function paintStatus() {
     else if (!online) { t = pendingN ? 'Offline · ' + pendingN + ' waiting' : 'Offline'; c = 'off'; }
     else if (syncErr && pendingN) { t = 'Sync problem · ' + pendingN + ' waiting'; c = 'off'; }
     else if (pendingN) { t = 'Syncing ' + pendingN; c = 'busy'; }
+    else if (failedN) {
+      t = 'Synced · ' + failedN + ' file' + (failedN === 1 ? '' : 's') + ' failed';
+      c = 'off tap';
+    }
     else t = 'Synced';
     el.textContent = t;
     el.className = 'saved ' + c;
+    const tap = !!(failedN && !pendingN && online && !flushing);
+    el.onclick = tap ? () => toast((failedHint || 'A file failed to upload') + '. Open the test and tap Retry.') : null;
+    if (tap) el.title = 'Tap for details';
+    else el.removeAttribute('title');
   });
 }
 function scheduleSync(ms) {
   clearTimeout(syncT);
   syncT = setTimeout(() => { pushAll().catch(e => { syncErr = e.message; paintStatus(); }); }, ms == null ? 800 : ms);
 }
-async function pushAll() {
-  await flush();
-  if (!me || !online) { await scanPending(); return; }
-  syncErr = '';
-  await uploadFiles();
-  for (const store of ['pumpSets', 'records']) {
-    for (const obj of await all(store)) {
-      if (!isDirty(obj)) continue;
-      const sentAt = obj.updatedAt;
-      const payload = clone(obj);
-      delete payload.syncedAt;
-      try {
-        await cloud.set('pm/tests/' + store + '/' + obj.id, payload);
-        const now = await get(store, obj.id);
-        if (!now) continue;
-        if (now.deleted) { await del(store, obj.id); continue; }
-        if (now.updatedAt === sentAt) now.syncedAt = sentAt;
-        await put(store, now);
-      } catch (e) {
-        syncErr = e.code || e.message || String(e);
-      }
+async function nextSyncWait() {
+  let work = false;
+  let soon = null;
+  const now = Date.now();
+  for (const s of ['pumpSets', 'records']) {
+    for (const o of await all(s)) if (isDirty(o)) work = true;
+  }
+  for (const f of await all('files')) {
+    if (!f || f.status === 'done' || f.status === 'failed') continue;
+    work = true;
+    if (f.status === 'error' && f.nextRetryAt && f.nextRetryAt > now) {
+      const d = f.nextRetryAt - now;
+      soon = soon == null ? d : Math.min(soon, d);
+    } else {
+      soon = soon == null ? 20000 : Math.min(soon, 20000);
     }
   }
-  await scanPending();
-  if (pendingN && online) scheduleSync(20000);
+  if (!work) return null;
+  return soon == null ? 20000 : Math.max(400, soon);
+}
+async function pushAll() {
+  await pushRecords();
+  await pushUploads();
+}
+async function pushRecords() {
+  if (pushing) { syncAgain = true; return; }
+  pushing = true;
+  try {
+    do {
+      syncAgain = false;
+      await flush();
+      if (!me || !online) { await scanPending(); continue; }
+      for (const store of ['pumpSets', 'records']) {
+        for (const obj of await all(store)) {
+          if (!isDirty(obj)) continue;
+          const sentAt = obj.updatedAt;
+          const payload = clone(obj);
+          delete payload.syncedAt;
+          try {
+            await cloud.set('pm/tests/' + store + '/' + obj.id, payload);
+            const now = await get(store, obj.id);
+            if (!now) continue;
+            if (now.deleted) { await del(store, obj.id); continue; }
+            if (now.updatedAt === sentAt) now.syncedAt = sentAt;
+            await put(store, now);
+          } catch (e) {
+            syncErr = e.code || e.message || String(e);
+          }
+        }
+      }
+      await scanPending();
+    } while (syncAgain);
+  } finally {
+    pushing = false;
+  }
+}
+async function pushUploads() {
+  if (uploading) { uploadAgain = true; return; }
+  uploading = true;
+  try {
+    do {
+      uploadAgain = false;
+      if (!me || !online) { await scanPending(); continue; }
+      await uploadFiles();
+      if (!syncErr) {
+        const failed = (await all('files')).find(f => f && f.status === 'failed');
+        if (failed) syncErr = failed.error || 'A file failed to upload';
+      }
+      await scanPending();
+      const wait = await nextSyncWait();
+      if (wait != null && online) scheduleSync(wait);
+    } while (uploadAgain);
+  } finally {
+    uploading = false;
+  }
 }
 
 let pending = null, timer = null, flushing = false;
@@ -506,6 +628,8 @@ async function route(keepScroll) {
   if (!me) return;
   const my = ++routeToken;
   await flush();
+  const keepHash = location.hash || '#/';
+  const keepCap = keepScroll && $('#mediaCap') ? $('#mediaCap').value : null;
   clearUrls();
   const parts = (location.hash || '#/').split('/');
   const kind = parts[1] || '';
@@ -516,6 +640,9 @@ async function route(keepScroll) {
     else if (kind === 's') await renderSet(a, b, my);
     else if (kind === 't') await renderTest(a, my);
     else await renderHome(my);
+    if (my === routeToken && keepCap != null && (location.hash || '#/') === keepHash && $('#mediaCap') && !$('#mediaCap').value) {
+      $('#mediaCap').value = keepCap;
+    }
     if (my === routeToken && keepScroll !== true) scrollTo(0, 0);
     paintStatus();
   } catch (e) {
@@ -610,8 +737,7 @@ function renderMessage(title, msg) {
 function startApp() {
   if (started) return;
   started = true;
-  startSync();
-  route();
+  startSync().then(() => route()).catch(e => console.warn(e));
 }
 async function onUser(u) {
   if (!u) {
@@ -1277,6 +1403,7 @@ async function renderTest(id, my) {
   else if (rec.type === 'align') body = alignBody(rec, sets);
   else if (rec.type === 'vib') body = vibBody(rec, sets);
   else body = earthBody(rec);
+  const keepCap = $('#mediaCap') ? $('#mediaCap').value : '';
   app.innerHTML = head(TYPE_LABEL[rec.type] || 'Test', true) + '<main>' +
     '<p class="note" style="margin-bottom:10px">' + esc(project ? project.name : '') + (project && project.client ? ' · ' + esc(project.client) : '') + '</p>' +
     body + sigHtml(rec) +
@@ -1284,6 +1411,7 @@ async function renderTest(id, my) {
     mediaCard(rec, fileMap) +
     '<button class="btn primary" id="pdf" data-testid="pdf">PDF</button>' +
     '<button class="btn danger" id="delRec">Delete this test</button></main>';
+  if (keepCap && $('#mediaCap')) $('#mediaCap').value = keepCap;
   $('#bk').onclick = () => go('#/p/' + rec.projectId);
   bindKeys(rec, 'records');
   wireTest(rec, sets);
@@ -1458,7 +1586,7 @@ function wireTest(rec, sets) {
     applyFlowResult(rec, recommendationFor(rec, set));
     queueSave('records', rec);
     await flush();
-    route(true);
+    await route(true);
   };
   app.querySelectorAll('[data-point-cam]').forEach(b => b.onclick = () => openPointCapture(rec, +b.dataset.pointCam));
   app.querySelectorAll('[data-point-media]').forEach(b => b.onclick = () => openPointMedia(rec, +b.dataset.pointMedia));
@@ -1575,6 +1703,11 @@ const PLATE_FIELDS = {
 };
 const PLATE_EXTRA = [['pole', 'Poles'], ['hz', 'Hz']];
 
+async function copyBlob(src, type) {
+  if (!src) throw new Error('The file is missing on this phone');
+  const buf = await src.arrayBuffer();
+  return new Blob([buf], { type: type || src.type || 'application/octet-stream' });
+}
 function shrink(fileOrBlob, edge, q) {
   const url = URL.createObjectURL(fileOrBlob);
   return new Promise((resolve, reject) => {
@@ -1650,30 +1783,113 @@ function aiMessage(e, what) {
 }
 
 function fileStatusText(f) {
-  if (!f) return 'Saved';
+  if (!f) return 'Waiting to upload';
   if (f.status === 'uploading') return 'Uploading ' + (f.progress || 0) + '%';
-  if (f.status === 'done') return 'Saved';
-  if (f.status === 'error') return 'Upload failed. Tap Retry.';
+  if (f.status === 'done') return 'Uploaded';
+  if (f.status === 'failed') return 'Failed: ' + (f.error || 'Upload failed');
+  if (f.status === 'error') return 'Upload failed. Retrying…';
   if (f.status === 'delete') return 'Deleting…';
   return 'Waiting to upload';
 }
 function paintFile(f) {
-  const el = document.querySelector('[data-file-status="' + f.id + '"]');
-  if (el) el.textContent = fileStatusText(f);
+  document.querySelectorAll('[data-file-status="' + f.id + '"]').forEach(el => { el.textContent = fileStatusText(f); });
+}
+function missingObject(e) {
+  const c = String((e && e.code) || '');
+  const m = String((e && e.message) || '');
+  return c === 'storage/object-not-found' || /object-not-found/i.test(c + ' ' + m);
+}
+function tooBigReason(blob, type) {
+  const size = blob && blob.size;
+  if (typeof size !== 'number') return '';
+  if (/^image\//.test(type || '') && size >= 25 * 1024 * 1024) return 'This photo is 25 MB or larger.';
+  if (/^video\//.test(type || '') && size >= 100 * 1024 * 1024) return 'This video is 100 MB or larger.';
+  if ((type || '') === 'application/pdf' && size >= 20 * 1024 * 1024) return 'This PDF is 20 MB or larger.';
+  return '';
+}
+function permanentUploadProblem(e, blob, type) {
+  if (e && e.permanent) return e.message || 'This file cannot be uploaded.';
+  const big = tooBigReason(blob, type);
+  if (big) return big;
+  if (!e) return '';
+  const c = String(e.code || '');
+  const m = String(e.message || e.name || '');
+  const both = c + ' ' + m;
+  if (e.name === 'NotReadableError' || /NotReadableError|could not be read|cannot be read/i.test(both)) {
+    return 'This file cannot be read on this phone. Take it again.';
+  }
+  if (/unauthenticated|unauthorized|permission-denied/i.test(both)) {
+    return 'This account is not allowed to upload this file.';
+  }
+  if (/quota-exceeded|too large/i.test(both)) return m || 'This file is too large to upload.';
+  return '';
+}
+function backoffMs(tries) {
+  return Math.min(30000, 3000 * Math.pow(2, Math.max(0, (tries || 1) - 1)));
+}
+async function readStoredBlob(f) {
+  if (!f || !f.blob) {
+    const e = new Error('The file is missing on this phone');
+    e.permanent = true;
+    throw e;
+  }
+  try {
+    const blob = await copyBlob(f.blob, f.type || f.blob.type);
+    if (typeof File !== 'undefined' && f.blob instanceof File) {
+      f.blob = blob;
+      await put('files', f);
+    }
+    return blob;
+  } catch (err) {
+    const e = new Error('This file cannot be read on this phone. Take it again.');
+    e.permanent = true;
+    throw e;
+  }
+}
+async function markFileFailed(f, reason) {
+  f.status = 'failed';
+  f.error = reason;
+  f.progress = 0;
+  f.nextRetryAt = 0;
+  await put('files', f);
+  paintFile(f);
+  syncErr = reason;
+}
+async function retryFile(id) {
+  const f = await get('files', id);
+  if (!f) return;
+  f.status = 'queued';
+  f.error = '';
+  f.tries = 0;
+  f.nextRetryAt = 0;
+  f.progress = 0;
+  await put('files', f);
+  scheduleSync(0);
 }
 async function resetStuckUploads() {
   for (const f of await all('files')) {
-    if (f && f.status === 'uploading') { f.status = 'queued'; f.progress = 0; await put('files', f); }
+    if (!f) continue;
+    if (f.status === 'uploading') {
+      f.status = 'queued';
+      f.progress = 0;
+      await put('files', f);
+    } else if (f.status === 'error') {
+      f.status = 'queued';
+      f.nextRetryAt = 0;
+      await put('files', f);
+    }
   }
 }
 async function uploadFiles() {
   for (const f of await all('files')) {
-    if (!f || f.status === 'done') continue;
+    if (!f || f.status === 'done' || f.status === 'uploading' || f.status === 'failed') continue;
+    if (f.status === 'error' && f.nextRetryAt && Date.now() < f.nextRetryAt) continue;
     if (f.status === 'delete') {
       try {
         if (f.path) await cloud.removeFile(f.path);
         await del('files', f.id);
       } catch (e) {
+        if (missingObject(e)) { await del('files', f.id); continue; }
         f.error = e.message || 'Delete failed';
         syncErr = f.error;
         await put('files', f);
@@ -1685,36 +1901,53 @@ async function uploadFiles() {
       await del('files', f.id);
       continue;
     }
-    if (!f.blob) {
-      f.status = 'error';
-      f.error = 'The file is missing on this phone';
-      await put('files', f);
-      paintFile(f);
+    let blob;
+    try { blob = await readStoredBlob(f); }
+    catch (e) {
+      await markFileFailed(f, e.message || 'This file cannot be read on this phone. Take it again.');
+      continue;
+    }
+    const blocked = tooBigReason(blob, f.type || blob.type);
+    if (blocked) {
+      await markFileFailed(f, blocked);
       continue;
     }
     f.status = 'uploading';
     f.progress = 0;
+    f.error = '';
     await put('files', f);
     paintFile(f);
     try {
-      await cloud.upload(f.path, f.blob, f.type, p => { f.progress = p; paintFile(f); });
+      await cloud.upload(f.path, blob, f.type, p => { f.progress = p; paintFile(f); });
       const now = await get('files', f.id);
       if (!now || now.status === 'delete') {
-        await cloud.removeFile(f.path).catch(() => {});
+        try { await cloud.removeFile(f.path); } catch (err) { if (!missingObject(err)) { /* keep going; the local row is gone */ } }
         await del('files', f.id);
         continue;
       }
       now.status = 'done';
       now.progress = 100;
       now.error = '';
+      now.tries = 0;
+      now.nextRetryAt = 0;
       await put('files', now);
       paintFile(now);
     } catch (e) {
       const now = await get('files', f.id);
       if (!now) continue;
-      now.status = 'error';
-      now.error = e.message || 'Upload failed';
-      syncErr = now.error;
+      const perm = permanentUploadProblem(e, blob, now.type || blob.type);
+      now.tries = (now.tries || 0) + 1;
+      if (perm || now.tries >= UPLOAD_TRIES) {
+        now.status = 'failed';
+        now.error = perm || (e.message || 'Upload failed');
+        now.nextRetryAt = 0;
+        syncErr = now.error;
+      } else {
+        now.status = 'error';
+        now.error = e.message || 'Upload failed';
+        now.nextRetryAt = Date.now() + backoffMs(now.tries);
+        syncErr = now.error;
+      }
       await put('files', now);
       paintFile(now);
     }
@@ -1733,8 +1966,11 @@ async function prepareMediaFile(file) {
     const long = C.videoProblem(file.size, dur);
     if (long) throw new Error(long);
     const type = file.type || 'video/mp4';
+    let blob;
+    try { blob = await copyBlob(file, type); }
+    catch (e) { throw new Error('Could not read this video. Record a shorter clip and try again.'); }
     return {
-      blob: file, type: type, isVideo: true,
+      blob: blob, type: type, isVideo: true,
       ext: type.indexOf('webm') >= 0 ? '.webm' : (type.indexOf('quicktime') >= 0 ? '.mov' : '.mp4')
     };
   }
@@ -1884,7 +2120,7 @@ function mediaCard(owner, fileMap) {
       '<div class="mstat" data-file-status="' + esc(m.id) + '">' + esc(fileStatusText(f)) + '</div>' +
       (f && f.status === 'uploading' ? '<div class="mprog"><span style="width:' + (f.progress || 0) + '%"></span></div>' : '') +
       '<div class="rowbtns">' +
-      (f && f.status === 'error' ? '<button type="button" class="btn ghost" data-retry="' + esc(m.id) + '">Retry</button>' : '') +
+      (f && (f.status === 'error' || f.status === 'failed') ? '<button type="button" class="btn ghost" data-retry="' + esc(m.id) + '">Retry</button>' : '') +
       '<button type="button" class="btn ghost" data-del-media="' + esc(m.id) + '">Delete</button></div></div>';
   }).join('');
   return '<div class="card" id="mediaCard" data-testid="media-section"><h2>Media</h2>' +
@@ -1916,12 +2152,7 @@ function wireMedia(store, owner) {
   app.querySelectorAll('[data-view-media]').forEach(b => b.onclick = () => viewMedia(store, owner, b.dataset.viewMedia));
   app.querySelectorAll('[data-del-media]').forEach(b => b.onclick = () => deleteMedia(store, owner, b.dataset.delMedia));
   app.querySelectorAll('[data-retry]').forEach(b => b.onclick = async () => {
-    const f = await get('files', b.dataset.retry);
-    if (!f) return;
-    f.status = 'queued';
-    f.error = '';
-    await put('files', f);
-    scheduleSync(0);
+    await retryFile(b.dataset.retry);
     await route(true);
   });
 }
@@ -1974,11 +2205,21 @@ function pointMediaList(rec, index, fileMap) {
   const pt = rec.points && rec.points[index];
   const items = ((pt && pt.media) || []).filter(Boolean);
   if (!items.length) return '<p class="note">No photos or videos on this point yet.</p>';
-  return '<div class="thumbs">' + items.map(m => {
+  return '<div class="ptfiles">' + items.map(m => {
     const f = fileMap[m.id];
     const url = f && f.blob && String(m.type || '').indexOf('image/') === 0 ? blobUrl(m.id, f.blob) : '';
-    const preview = url ? '<img src="' + esc(url) + '" alt="">' : '<div class="note" style="padding:18px 6px;text-align:center">' + esc(KIND_LABEL[m.kind] || 'File') + '</div>';
-    return '<button type="button" data-view-media="' + esc(m.id) + '" data-testid="point-media-item" aria-label="View ' + esc(KIND_LABEL[m.kind] || 'media') + '">' + preview + '</button>';
+    const preview = url ? '<img src="' + esc(url) + '" alt="">' : '<div class="note">' + esc(KIND_LABEL[m.kind] || 'File') + '</div>';
+    const canRetry = f && (f.status === 'error' || f.status === 'failed');
+    return '<div class="ptfile" data-testid="point-media-row">' +
+      '<button type="button" data-view-media="' + esc(m.id) + '" data-testid="point-media-item" aria-label="View ' + esc(KIND_LABEL[m.kind] || 'media') + '">' + preview + '</button>' +
+      '<div class="ptfilemeta">' +
+      '<div class="mcap">' + esc(m.caption || KIND_LABEL[m.kind] || 'Media') + '</div>' +
+      '<div class="mstat" data-file-status="' + esc(m.id) + '">' + esc(fileStatusText(f)) + '</div>' +
+      (f && f.status === 'uploading' ? '<div class="mprog"><span style="width:' + (f.progress || 0) + '%"></span></div>' : '') +
+      '<div class="rowbtns">' +
+      (canRetry ? '<button type="button" class="btn ghost" data-retry="' + esc(m.id) + '" data-testid="point-media-retry">Retry</button>' : '') +
+      '<button type="button" class="btn ghost" data-del-media="' + esc(m.id) + '">Delete</button>' +
+      '</div></div></div>';
   }).join('') + '</div>';
 }
 function openPointCapture(rec, index) {
@@ -2012,6 +2253,17 @@ async function openPointMedia(rec, index) {
     '<button class="btn" id="ptMedX" type="button" style="margin-top:12px">Close</button></div>');
   $('#ptMedX', o).onclick = () => o.remove();
   o.querySelectorAll('[data-view-media]').forEach(b => b.onclick = () => { o.remove(); viewMedia('records', rec, b.dataset.viewMedia); });
+  o.querySelectorAll('[data-retry]').forEach(b => b.onclick = async () => {
+    await retryFile(b.dataset.retry);
+    o.remove();
+    const fresh = await get('records', rec.id);
+    await openPointMedia(fresh || rec, index);
+  });
+  o.querySelectorAll('[data-del-media]').forEach(b => b.onclick = async () => {
+    o.remove();
+    const fresh = await get('records', rec.id);
+    await deleteMedia('records', fresh || rec, b.dataset.delMedia);
+  });
 }
 
 function scanCount(owner, kind) {
@@ -2431,10 +2683,15 @@ async function onCurveFile(set, file) {
   if (!isPdf && !isImage) { toast('Use a PDF or a photo of the curve.'); return; }
   if (isPdf && file.size > 20 * 1024 * 1024) { toast('This PDF is over 20 MB. Export a smaller copy of the curve.'); return; }
   await flush();
-  let blob = file;
   const type = isPdf ? 'application/pdf' : 'image/jpeg';
   const ext = isPdf ? '.pdf' : '.jpg';
-  if (isImage) blob = (await shrink(file, 1920, 0.85)).blob;
+  let blob;
+  try {
+    blob = isImage ? (await shrink(file, 1920, 0.85)).blob : await copyBlob(file, type);
+  } catch (e) {
+    toast(e.message || 'Could not read that curve file');
+    return;
+  }
   const id = 'curve-' + uid();
   const path = mediaPath(set.projectId, set.id, id + ext);
   set.media = set.media || {};
@@ -2923,22 +3180,34 @@ async function boot() {
     await replaceDocuments(SEED_DOCUMENTS);
     me = { uid: 'test-tech', email: 'tech@example.com', name: 'Test Technician', roles: ['engineer'], isAdmin: false };
     started = true;
-    startSync();
+    await startSync();
     window.__iht = {
       setOnline(v) { cloud.setOnline(v); },
       flush: () => flush(),
       stub(name, fn) { cloud.handlers[name] = fn; },
       calls() { return cloud.calls; },
       setDocuments: docs => replaceDocuments(docs || {}),
+      syncNow: () => pushAll(),
+      holdUploads() { cloud.holdUploads(); },
+      releaseUploads() { cloud.releaseUploads(); },
+      setUploadDelay(ms) { cloud.uploadDelay = ms || 0; },
+      failUploads(message, code) { cloud.uploadError = { message: message || 'Upload failed', code: code || 'storage/unknown' }; },
+      allowUploads() { cloud.uploadError = null; },
+      uploadStarts() { return Object.assign({}, cloud.uploadStarts); },
       snapshot: async () => ({
         projects: await all('projects'),
         pumpSets: await all('pumpSets'),
         records: await all('records'),
-        files: (await all('files')).map(f => ({ id: f.id, status: f.status, path: f.path, type: f.type, size: f.blob ? f.blob.size : 0, caption: f.caption || '' })),
+        files: (await all('files')).map(f => ({
+          id: f.id, status: f.status, path: f.path, type: f.type, size: f.blob ? f.blob.size : 0,
+          caption: f.caption || '', error: f.error || '', tries: f.tries || 0,
+          blobKind: f.blob ? (f.blob.constructor && f.blob.constructor.name) || '' : ''
+        })),
         cloudFiles: Object.keys(cloud.files || {}),
         online: online,
         syncErr: syncErr,
         pendingN: pendingN,
+        failedN: failedN,
         cloud: cloud.dump()
       })
     };
