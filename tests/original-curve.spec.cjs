@@ -377,6 +377,7 @@ test('each pump keeps its own measured points on the original curve', async ({ p
   await page.locator('#bk').click();
   await page.locator('[data-test]').click();
   await page.getByRole('button', { name: /Pump 1 of 2/ }).click();
+  await expect(page.getByRole('button', { name: /Pump 1 of 2/ })).toHaveAttribute('aria-pressed', 'true');
   await fillPoint(page, { flow: 40, p1: 1, p2: 33, dh: 0 });
   await expect(page.locator('#perfOrigTitle')).toHaveText('Original curve – Pump 1');
   await openPerfCurve(page);
@@ -388,6 +389,7 @@ test('each pump keeps its own measured points on the original curve', async ({ p
   await page.locator('#bk').click();
   await page.getByTestId('new-perf').click();
   await page.getByRole('button', { name: /Pump 2 of 2/ }).click();
+  await expect(page.getByRole('button', { name: /Pump 2 of 2/ })).toHaveAttribute('aria-pressed', 'true');
   await fillPoint(page, { flow: 20, p1: 1, p2: 22, dh: 0 });
   await expect(page.locator('#perfOrigTitle')).toHaveText('Original curve – Pump 2');
   await openPerfCurve(page);

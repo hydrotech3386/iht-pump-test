@@ -59,6 +59,7 @@ test('a pump set takes a quantity, tests pick a numbered pump, and the curve fil
   await shot(page, 'phone_pump_picker.png');
 
   await page.getByRole('button', { name: /Pump 2 of 3/ }).click();
+  await expect(page.getByRole('button', { name: /Pump 2 of 3/ })).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('unit-serial').fill('SN-2');
   await page.evaluate(() => window.__iht.flush());
   const saved = await page.evaluate(async () => {
