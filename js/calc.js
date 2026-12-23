@@ -120,6 +120,117 @@
     };
   }
 
+  function shownText(v) {
+    if (v === null || v === undefined) return '';
+    return String(v).trim();
+  }
+
+  /* Highest of the typed X/Y/Z readings. Blank axes are skipped. All blank stays blank. */
+  function vibMax(cell) {
+    cell = cell || {};
+    let bestN = null;
+    let bestText = '';
+    ['x', 'y', 'z'].forEach(function (axis) {
+      const n = num(cell[axis]);
+      if (n === null) return;
+      if (bestN === null || n > bestN) {
+        bestN = n;
+        bestText = shownText(cell[axis]);
+      }
+    });
+    return { n: bestN, text: bestText };
+  }
+
+  function vibrationTable(rec) {
+    rec = rec || {};
+    return (rec.pumps || []).map(function (pump, pi) {
+      pump = pump || {};
+      const rows = VIB_PARTS.map(function (part, i) {
+        const cell = (pump.parts && pump.parts[i]) || {};
+        const max = vibMax(cell);
+        return {
+          key: part.key,
+          label: part.label,
+          x: shownText(cell.x),
+          y: shownText(cell.y),
+          z: shownText(cell.z),
+          max: max.text,
+          temp: part.temp ? shownText(cell.temp) : '',
+          hot: !!(part.temp && overTemp(cell.temp)),
+          hasTemp: !!part.temp
+        };
+      });
+      return { pump: pi + 1, noise: shownText(pump.noise), rows: rows };
+    });
+  }
+
+  /* Largest absolute Top/Side reading in one alignment table. Ties keep every matching cell. */
+  function alignLargest(block) {
+    let best = null;
+    ['A', 'B', 'C', 'D'].forEach(function (pt) {
+      ['top', 'side'].forEach(function (side) {
+        const raw = block && block[pt] ? block[pt][side] : '';
+        const n = num(raw);
+        if (n === null) return;
+        const mag = Math.abs(n);
+        if (!best || mag > best.mag) {
+          best = { mag: mag, n: n, pt: pt, side: side, text: shownText(raw), keys: [pt + ':' + side] };
+        } else if (mag === best.mag) {
+          best.keys.push(pt + ':' + side);
+        }
+      });
+    });
+    return best;
+  }
+
+  function alignmentTable(rec) {
+    rec = rec || {};
+    function axisTable(name, title) {
+      const block = rec[name] || {};
+      const largest = alignLargest(block);
+      const rows = ['A', 'B', 'C', 'D'].map(function (pt) {
+        const cell = block[pt] || {};
+        return {
+          pt: pt,
+          top: shownText(cell.top),
+          side: shownText(cell.side),
+          topPeak: !!(largest && largest.keys.indexOf(pt + ':top') >= 0),
+          sidePeak: !!(largest && largest.keys.indexOf(pt + ':side') >= 0)
+        };
+      });
+      return { name: name, title: title, rows: rows, largest: largest };
+    }
+    return {
+      parallel: axisTable('parallel', 'Parallel alignment'),
+      angular: axisTable('angular', 'Angular alignment')
+    };
+  }
+
+  function earthingTable(rec) {
+    rec = rec || {};
+    const rows = rec.rows || [];
+    let bestN = null;
+    rows.forEach(function (row) {
+      const n = num(row && row.ohm);
+      if (n === null) return;
+      if (bestN === null || n > bestN) bestN = n;
+    });
+    return {
+      highest: bestN,
+      rows: rows.map(function (row, i) {
+        row = row || {};
+        const n = num(row.ohm);
+        return {
+          n: i + 1,
+          location: shownText(row.location),
+          position: shownText(row.position),
+          ohm: shownText(row.ohm),
+          peak: n !== null && bestN !== null && n === bestN
+        };
+      })
+    };
+  }
+
   /* Five test flows around the rated duty. 100% is always one of them.
      Outside the curve they are clamped, and if that piles points on a
      limit they are spread across the range with the duty point kept. */
@@ -1048,6 +1159,11 @@
     emptyPoints: emptyPoints,
     emptyPart: emptyPart,
     emptyVibPump: emptyVibPump,
+    vibMax: vibMax,
+    vibrationTable: vibrationTable,
+    alignLargest: alignLargest,
+    alignmentTable: alignmentTable,
+    earthingTable: earthingTable,
     DEFAULT_FLOW_PERCENTS: DEFAULT_FLOW_PERCENTS,
     VIDEO_MAX_BYTES: VIDEO_MAX_BYTES,
     VIDEO_MAX_SECONDS: VIDEO_MAX_SECONDS,

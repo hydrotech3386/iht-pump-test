@@ -517,3 +517,75 @@ test('alignment tolerance and bearing temperature limit', () => {
   assert.equal(calc.VIB_PARTS[4].temp, false);
   assert.equal(calc.VIB_PARTS[5].temp, false);
 });
+
+test('vibration table takes the highest of X Y Z and leaves blanks blank', () => {
+  assert.deepEqual(calc.vibMax({ x: '1.2', y: '3.4', z: '2.0' }), { n: 3.4, text: '3.4' });
+  assert.deepEqual(calc.vibMax({ x: '', y: '0.8', z: '' }), { n: 0.8, text: '0.8' });
+  assert.deepEqual(calc.vibMax({ x: '', y: '', z: '' }), { n: null, text: '' });
+  const table = calc.vibrationTable({
+    pumps: [{
+      noise: '68',
+      parts: [
+        { x: '1.1', y: '2.5', z: '0.4', temp: '71' },
+        { x: '', y: '', z: '', temp: '' },
+        { x: '0.2', y: '0.2', z: '0.1', temp: '65' },
+        { x: '', y: '', z: '', temp: '' },
+        { x: '0.5', y: '', z: '0.3', temp: '' },
+        { x: '', y: '', z: '', temp: '' }
+      ]
+    }]
+  });
+  assert.equal(table.length, 1);
+  assert.equal(table[0].noise, '68');
+  assert.equal(table[0].rows[0].max, '2.5');
+  assert.equal(table[0].rows[0].hot, true);
+  assert.equal(table[0].rows[0].temp, '71');
+  assert.equal(table[0].rows[1].x, '');
+  assert.equal(table[0].rows[1].max, '');
+  assert.equal(table[0].rows[1].hot, false);
+  assert.equal(table[0].rows[4].temp, '');
+  assert.equal(table[0].rows[4].hasTemp, false);
+  assert.equal(table[0].rows[4].max, '0.5');
+  assert.equal(table[0].rows[2].hot, false);
+});
+
+test('alignment table marks the largest offset and earthing marks the highest ohm', () => {
+  const align = calc.alignmentTable({
+    parallel: {
+      A: { top: '0.10', side: '-0.40' },
+      B: { top: '', side: '0.05' },
+      C: { top: '0.40', side: '' },
+      D: { top: '', side: '' }
+    },
+    angular: {
+      A: { top: '', side: '' },
+      B: { top: '0.12', side: '' },
+      C: { top: '', side: '' },
+      D: { top: '', side: '' }
+    }
+  });
+  assert.equal(align.parallel.largest.text, '-0.40');
+  assert.equal(align.parallel.rows[0].sidePeak, true);
+  assert.equal(align.parallel.rows[2].topPeak, true);
+  assert.equal(align.parallel.rows[0].topPeak, false);
+  assert.equal(align.parallel.rows[1].top, '');
+  assert.equal(align.angular.largest.pt, 'B');
+  assert.equal(align.angular.rows[1].topPeak, true);
+  assert.equal(calc.alignmentTable({}).parallel.largest, null);
+
+  const earth = calc.earthingTable({
+    rows: [
+      { location: 'MSB', position: 'Point 1', ohm: '1.2' },
+      { location: 'Pump house', position: 'Point 2', ohm: 'N/A' },
+      { location: 'Tank', position: 'Point 3', ohm: '3.5' },
+      { location: 'Tank', position: 'Point 4', ohm: '' }
+    ]
+  });
+  assert.equal(earth.highest, 3.5);
+  assert.equal(earth.rows[2].peak, true);
+  assert.equal(earth.rows[0].peak, false);
+  assert.equal(earth.rows[1].ohm, 'N/A');
+  assert.equal(earth.rows[1].peak, false);
+  assert.equal(earth.rows[3].ohm, '');
+  assert.equal(calc.earthingTable({ rows: [{ ohm: '' }] }).highest, null);
+});

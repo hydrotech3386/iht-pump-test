@@ -819,6 +819,130 @@ function ensure(doc, y, need) {
     }
   }
 
+  function liveBox(doc, x, y, w, h, text, opt) {
+    box(doc, x, y, w, h, text, opt);
+  }
+
+  function appendLiveResults(doc, rec) {
+    const C = calc();
+    const margin = 12;
+    const amber = [180, 110, 20];
+    doc.addPage();
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(14);
+    doc.setTextColor(20);
+    doc.text('Results', margin, 16);
+    let y = 24;
+
+    function ensureY(need) {
+      const pageH = doc.internal.pageSize.getHeight();
+      if (y + need <= pageH - 16) return;
+      footer(doc);
+      doc.addPage();
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(14);
+      doc.setTextColor(20);
+      doc.text('Results (continued)', margin, 16);
+      y = 24;
+    }
+
+    if (rec.type === 'vib') {
+      C.vibrationTable(rec).forEach(function (pump) {
+        ensureY(28);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(11);
+        doc.setTextColor(20);
+        doc.text('Pump ' + pump.pump, margin, y);
+        y += 3;
+        const cols = [52, 22, 22, 22, 22, 28];
+        const heads = ['Position', 'X', 'Y', 'Z', 'Max', 'Temp'];
+        let x = margin;
+        heads.forEach(function (h, i) {
+          liveBox(doc, x, y, cols[i], 7, h, { fill: [220, 226, 234], bold: true, size: 7 });
+          x += cols[i];
+        });
+        y += 7;
+        pump.rows.forEach(function (row) {
+          ensureY(8);
+          const vals = [row.label, row.x, row.y, row.z, row.max, row.hasTemp ? row.temp : ''];
+          x = margin;
+          vals.forEach(function (v, i) {
+            liveBox(doc, x, y, cols[i], 6.4, v, { size: 7, color: i === 5 && row.hot ? amber : 20 });
+            x += cols[i];
+          });
+          y += 6.4;
+        });
+        y += 5;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(20);
+        doc.text('Noise ' + (pump.noise ? pump.noise + ' dB' : ''), margin, y);
+        y += 8;
+      });
+    } else if (rec.type === 'align') {
+      const table = C.alignmentTable(rec);
+      ['parallel', 'angular'].forEach(function (name) {
+        const block = table[name];
+        ensureY(40);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(11);
+        doc.setTextColor(20);
+        doc.text(block.title, margin, y);
+        y += 3;
+        const cols = [28, 36, 36];
+        let x = margin;
+        ['Point', 'Top (mm)', 'Side (mm)'].forEach(function (h, i) {
+          liveBox(doc, x, y, cols[i], 7, h, { fill: [220, 226, 234], bold: true, size: 7 });
+          x += cols[i];
+        });
+        y += 7;
+        block.rows.forEach(function (row) {
+          x = margin;
+          liveBox(doc, x, y, cols[0], 6.4, row.pt, { size: 7, bold: true });
+          liveBox(doc, x + cols[0], y, cols[1], 6.4, row.top, { size: 7, color: row.topPeak ? amber : 20, fill: row.topPeak ? [255, 236, 210] : null });
+          liveBox(doc, x + cols[0] + cols[1], y, cols[2], 6.4, row.side, { size: 7, color: row.sidePeak ? amber : 20, fill: row.sidePeak ? [255, 236, 210] : null });
+          y += 6.4;
+        });
+        y += 5;
+        if (block.largest) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(9);
+          doc.setTextColor(20);
+          doc.text('Largest offset ' + block.largest.text + ' mm at ' + block.largest.pt + ' ' + (block.largest.side === 'top' ? 'Top' : 'Side') + '.', margin, y);
+          y += 8;
+        } else {
+          y += 4;
+        }
+      });
+    } else if (rec.type === 'earth') {
+      const table = C.earthingTable(rec);
+      const cols = [14, 70, 40, 40];
+      let x = margin;
+      ['No.', 'Location', 'Position', 'Ohm'].forEach(function (h, i) {
+        liveBox(doc, x, y, cols[i], 7, h, { fill: [220, 226, 234], bold: true, size: 7 });
+        x += cols[i];
+      });
+      y += 7;
+      table.rows.forEach(function (row) {
+        ensureY(8);
+        x = margin;
+        liveBox(doc, x, y, cols[0], 6.4, String(row.n), { size: 7 });
+        liveBox(doc, x + cols[0], y, cols[1], 6.4, row.location, { size: 7 });
+        liveBox(doc, x + cols[0] + cols[1], y, cols[2], 6.4, row.position, { size: 7 });
+        liveBox(doc, x + cols[0] + cols[1] + cols[2], y, cols[3], 6.4, row.ohm, { size: 7, color: row.peak ? amber : 20, fill: row.peak ? [255, 236, 210] : null });
+        y += 6.4;
+      });
+      if (table.highest != null) {
+        y += 6;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(20);
+        doc.text('Highest reading ' + table.highest + ' ohm.', margin, y);
+      }
+    }
+    footer(doc);
+  }
+
   function appendPointMedia(doc, groups) {
     const list = (groups || []).filter(function (g) { return g && g.items && g.items.length; });
     if (!list.length) return;
@@ -844,18 +968,19 @@ function ensure(doc, y, need) {
     let y = newPage(false);
     list.forEach(function (group) {
       const photos = [];
-      let videos = 0;
+      const videos = [];
       (group.items || []).forEach(function (m) {
         if (!m) return;
-        if (String(m.type || '').indexOf('video/') === 0) videos += 1;
+        if (String(m.type || '').indexOf('video/') === 0) videos.push(m);
         else if (m.dataUrl && String(m.type || '').indexOf('image/') === 0) photos.push(m);
       });
-      if (!photos.length && !videos) return;
+      if (!photos.length && !videos.length) return;
       if (y + 10 > pageH - 16) y = newPage(true);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(11);
       doc.setTextColor(20);
-      doc.text('Point ' + txt(group.n), margin, y);
+      const heading = txt(group.label) || ('Point ' + txt(group.n));
+      doc.text(heading, margin, y);
       y += 6;
       let col = 0;
       photos.forEach(function (ph) {
@@ -869,18 +994,25 @@ function ensure(doc, y, need) {
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(8);
         doc.setTextColor(20);
-        doc.text('Point ' + txt(group.n), x, y + imgH + 4);
+        doc.text(heading, x, y + imgH + 4);
         col += 1;
         if (col === cols) { col = 0; y += cellH; }
       });
       if (col !== 0) y += cellH;
-      if (videos) {
+      if (videos.length) {
         if (y + 6 > pageH - 16) y = newPage(true);
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(9);
         doc.setTextColor(20);
-        doc.text('Point ' + txt(group.n) + ': ' + videos + (videos === 1 ? ' video' : ' videos'), margin, y);
-        y += 8;
+        videos.forEach(function (v) {
+          const name = txt(v.name) || txt(v.caption) || 'Video';
+          const line = heading + ': ' + name;
+          const lines = doc.splitTextToSize(line, pageW - margin * 2);
+          if (y + lines.length * 4 > pageH - 16) y = newPage(true);
+          doc.text(lines, margin, y);
+          y += lines.length * 4 + 1.5;
+        });
+        y += 4;
       } else {
         y += 4;
       }
@@ -963,6 +1095,7 @@ function ensure(doc, y, need) {
     else if (rec.type === 'vib') doc = vibDoc(rec, ctx);
     else if (rec.type === 'earth') doc = earthDoc(rec, ctx);
     else throw new Error('Unknown test type');
+    if (rec.type !== 'perf') appendLiveResults(doc, rec);
     appendPointMedia(doc, ctx.pointMedia || []);
     appendMedia(doc, ctx.media || []);
     return doc;
