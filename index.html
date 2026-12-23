@@ -150,8 +150,11 @@ table.live th:first-child,table.live td:first-child{position:sticky;left:0;z-ind
 .livepump{font-size:13px;font-weight:700;margin:10px 0 0}
 .livenoise{font-size:13px;color:var(--muted);margin-top:6px}
 table.perf.key th,table.perf.key td{white-space:nowrap}
-table.perf td.edit{cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px;text-decoration-color:rgba(169,179,198,.7)}
-table.perf td.edit input{width:4.6em;min-width:3.4em;max-width:100%;padding:2px 4px;background:var(--field);border:1px solid var(--red);border-radius:6px;text-align:right;font-size:13px;outline:none}
+table.perf td.edit,table.live td.edit,.livenoise.edit{cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px;text-decoration-color:rgba(169,179,198,.7)}
+table.perf td.edit input,table.live td.edit input,.livenoise.edit input{width:4.6em;min-width:3.4em;max-width:100%;padding:2px 4px;background:var(--field);border:1px solid var(--red);border-radius:6px;text-align:right;font-size:13px;outline:none}
+table.live td.left.edit input{width:7.4em;text-align:left}
+.livenoise.edit input{width:4.2em}
+#liveResultsHint{margin-top:8px}
 #resultsHint{margin-top:8px}
 .rated-line{margin:0 0 4px}
 .textlink{display:inline;width:auto;min-height:0;margin:0;padding:0;border:0;background:none;color:var(--muted);font-size:13px;font-weight:700;text-decoration:underline}
@@ -1528,8 +1531,133 @@ function refreshCalcs(rec, sets) {
   paintResults(rec, sets);
   schedulePerfCurve(rec, sets);
 }
-function liveCell(text, cls, testid) {
-  return '<td' + (cls ? ' class="' + cls + '"' : '') + (testid ? ' data-testid="' + testid + '"' : '') + '>' + esc(text) + '</td>';
+function liveCell(text, cls, testid, edit) {
+  const classes = [cls, edit ? 'edit' : ''].filter(Boolean).join(' ');
+  let html = '<td' + (classes ? ' class="' + classes + '"' : '') + (testid ? ' data-testid="' + testid + '"' : '');
+  if (edit) Object.keys(edit).forEach(k => { html += ' data-' + k + '="' + esc(edit[k]) + '"'; });
+  return html + '>' + esc(text) + '</td>';
+}
+function setLiveHint(msg) {
+  const el = $('#liveResultsHint');
+  if (!el) return;
+  el.hidden = !msg;
+  el.textContent = msg || '';
+}
+function liveEditValue(rec, el) {
+  const kind = el.dataset.live;
+  if (kind === 'vib') {
+    const part = rec.pumps[+el.dataset.editPump] && rec.pumps[+el.dataset.editPump].parts[+el.dataset.editPart];
+    const v = part ? part[el.dataset.editAxis] : '';
+    return v == null ? '' : String(v);
+  }
+  if (kind === 'noise') {
+    const pump = rec.pumps[+el.dataset.editPump];
+    return pump && pump.noise != null ? String(pump.noise) : '';
+  }
+  if (kind === 'align') {
+    const cell = rec[el.dataset.editAxis] && rec[el.dataset.editAxis][el.dataset.editPt];
+    const v = cell ? cell[el.dataset.editSide] : '';
+    return v == null ? '' : String(v);
+  }
+  if (kind === 'earth') {
+    const row = rec.rows[+el.dataset.editRi];
+    const v = row ? row[el.dataset.editRf] : '';
+    return v == null ? '' : String(v);
+  }
+  return '';
+}
+function applyLiveEdit(rec, el, raw) {
+  const text = String(raw == null ? '' : raw).trim();
+  const kind = el.dataset.live;
+  const numeric = kind === 'vib' || kind === 'noise' || kind === 'align';
+  const ohm = kind === 'earth' && el.dataset.editRf === 'ohm';
+  if (numeric && text && C.num(text) === null) {
+    setLiveHint('Enter a number');
+    return false;
+  }
+  if (ohm && text && !/^n\/?a$/i.test(text) && C.num(text) === null) {
+    setLiveHint('Enter a number or N/A');
+    return false;
+  }
+  if (kind === 'vib') {
+    const part = rec.pumps[+el.dataset.editPump].parts[+el.dataset.editPart];
+    part[el.dataset.editAxis] = text;
+    const input = app.querySelector('input[data-pump="' + el.dataset.editPump + '"][data-part="' + el.dataset.editPart + '"][data-axis="' + el.dataset.editAxis + '"]');
+    if (input) {
+      input.value = text;
+      if (el.dataset.editAxis === 'temp') input.classList.toggle('bad', C.overTemp(text));
+    }
+    return true;
+  }
+  if (kind === 'noise') {
+    rec.pumps[+el.dataset.editPump].noise = text;
+    const input = app.querySelector('input[data-noise="' + el.dataset.editPump + '"]');
+    if (input) input.value = text;
+    return true;
+  }
+  if (kind === 'align') {
+    rec[el.dataset.editAxis][el.dataset.editPt][el.dataset.editSide] = text;
+    const input = app.querySelector('input[data-axis="' + el.dataset.editAxis + '"][data-pt="' + el.dataset.editPt + '"][data-side="' + el.dataset.editSide + '"]');
+    if (input) {
+      input.value = text;
+      input.classList.toggle('bad', C.overAlign(text));
+    }
+    return true;
+  }
+  if (kind === 'earth') {
+    rec.rows[+el.dataset.editRi][el.dataset.editRf] = text;
+    const input = app.querySelector('input[data-ri="' + el.dataset.editRi + '"][data-rf="' + el.dataset.editRf + '"]');
+    if (input) input.value = text;
+    return true;
+  }
+  return false;
+}
+function startLiveEdit(rec, hostEl) {
+  if (!hostEl || hostEl.querySelector('input')) return;
+  const kind = hostEl.dataset.live;
+  const input = document.createElement('input');
+  const textField = kind === 'earth' && hostEl.dataset.editRf !== 'ohm';
+  const ohmField = kind === 'earth' && hostEl.dataset.editRf === 'ohm';
+  if (!textField && !ohmField) {
+    input.inputMode = 'decimal';
+    input.setAttribute('inputmode', 'decimal');
+  }
+  input.autocomplete = 'off';
+  input.setAttribute('data-testid', 'live-edit');
+  input.value = liveEditValue(rec, hostEl);
+  if (kind === 'noise') {
+    hostEl.textContent = 'Noise ';
+    hostEl.append(input);
+  } else {
+    hostEl.textContent = '';
+    hostEl.append(input);
+  }
+  input.focus();
+  input.select();
+  let done = false;
+  let cancelled = false;
+  const finish = (commit) => {
+    if (done) return;
+    done = true;
+    if (!commit) { paintLive(rec); return; }
+    const ok = applyLiveEdit(rec, hostEl, input.value);
+    if (!ok) { paintLive(rec); return; }
+    setLiveHint('');
+    queueSave('records', rec);
+    paintLive(rec);
+  };
+  input.onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); cancelled = true; finish(false); }
+  };
+  input.onblur = () => finish(!cancelled);
+}
+function wireLiveEdits(rec) {
+  const host = $('#liveResults');
+  if (!host) return;
+  host.querySelectorAll('[data-live]').forEach(el => {
+    el.onclick = () => startLiveEdit(rec, el);
+  });
 }
 function paintLive(rec) {
   const host = $('#liveResults');
@@ -1539,18 +1667,20 @@ function paintLive(rec) {
     host.innerHTML = pumps.map((pump, pi) => {
       const body = pump.rows.map((row, i) => '<tr data-testid="vib-row-' + pi + '-' + i + '">' +
         liveCell(row.label, '', 'vib-' + pi + '-' + i + '-part') +
-        liveCell(row.x, '', 'vib-' + pi + '-' + i + '-x') +
-        liveCell(row.y, '', 'vib-' + pi + '-' + i + '-y') +
-        liveCell(row.z, '', 'vib-' + pi + '-' + i + '-z') +
+        liveCell(row.x, '', 'vib-' + pi + '-' + i + '-x', { live: 'vib', 'edit-pump': String(pi), 'edit-part': String(i), 'edit-axis': 'x' }) +
+        liveCell(row.y, '', 'vib-' + pi + '-' + i + '-y', { live: 'vib', 'edit-pump': String(pi), 'edit-part': String(i), 'edit-axis': 'y' }) +
+        liveCell(row.z, '', 'vib-' + pi + '-' + i + '-z', { live: 'vib', 'edit-pump': String(pi), 'edit-part': String(i), 'edit-axis': 'z' }) +
         liveCell(row.max, '', 'vib-' + pi + '-' + i + '-max') +
-        liveCell(row.hasTemp ? row.temp : '', row.hot ? 'hot' : '', 'vib-' + pi + '-' + i + '-temp') +
+        liveCell(row.hasTemp ? row.temp : '', row.hot ? 'hot' : '', 'vib-' + pi + '-' + i + '-temp',
+          row.hasTemp ? { live: 'vib', 'edit-pump': String(pi), 'edit-part': String(i), 'edit-axis': 'temp' } : null) +
         '</tr>').join('');
       return '<div class="livepump">Pump ' + pump.pump + '</div>' +
         '<div class="hscroll"><table class="live" data-testid="vib-table-' + pi + '"><thead><tr>' +
         '<th>Position</th><th>X</th><th>Y</th><th>Z</th><th>Max</th><th>Temp</th>' +
         '</tr></thead><tbody>' + body + '</tbody></table></div>' +
-        '<p class="livenoise" data-testid="vib-noise-' + pi + '">Noise ' + (pump.noise ? esc(pump.noise) + ' dB' : '') + '</p>';
+        '<p class="livenoise edit" data-live="noise" data-edit-pump="' + pi + '" data-testid="vib-noise-' + pi + '">Noise ' + (pump.noise ? esc(pump.noise) + ' dB' : '') + '</p>';
     }).join('') || '<p class="note">No pumps on this form.</p>';
+    wireLiveEdits(rec);
     return;
   }
   if (rec.type === 'align') {
@@ -1562,28 +1692,30 @@ function paintLive(rec) {
         : '';
       const body = block.rows.map(row => '<tr>' +
         liveCell(row.pt) +
-        liveCell(row.top, row.topPeak ? 'peak' : '', name + '-' + row.pt + '-top') +
-        liveCell(row.side, row.sidePeak ? 'peak' : '', name + '-' + row.pt + '-side') +
+        liveCell(row.top, row.topPeak ? 'peak' : '', name + '-' + row.pt + '-top', { live: 'align', 'edit-axis': name, 'edit-pt': row.pt, 'edit-side': 'top' }) +
+        liveCell(row.side, row.sidePeak ? 'peak' : '', name + '-' + row.pt + '-side', { live: 'align', 'edit-axis': name, 'edit-pt': row.pt, 'edit-side': 'side' }) +
         '</tr>').join('');
       return '<div class="livepump">' + esc(block.title) + '</div>' +
         '<div class="hscroll"><table class="live" data-testid="align-table-' + name + '"><thead><tr><th>Point</th><th>Top</th><th>Side</th></tr></thead><tbody>' +
         body + '</tbody></table></div>' +
         (note ? '<p class="note" data-testid="align-largest-' + name + '" style="margin-top:6px">' + esc(note) + '</p>' : '');
     }).join('');
+    wireLiveEdits(rec);
     return;
   }
   if (rec.type === 'earth') {
     const table = C.earthingTable(rec);
     const body = table.rows.map((row, i) => '<tr data-testid="earth-row-' + i + '">' +
       liveCell(String(row.n)) +
-      liveCell(row.location, 'left', 'earth-' + i + '-location') +
-      liveCell(row.position, 'left', 'earth-' + i + '-position') +
-      liveCell(row.ohm, row.peak ? 'peak' : '', 'earth-' + i + '-ohm') +
+      liveCell(row.location, 'left', 'earth-' + i + '-location', { live: 'earth', 'edit-ri': String(i), 'edit-rf': 'location' }) +
+      liveCell(row.position, 'left', 'earth-' + i + '-position', { live: 'earth', 'edit-ri': String(i), 'edit-rf': 'position' }) +
+      liveCell(row.ohm, row.peak ? 'peak' : '', 'earth-' + i + '-ohm', { live: 'earth', 'edit-ri': String(i), 'edit-rf': 'ohm' }) +
       '</tr>').join('');
     host.innerHTML = '<div class="hscroll"><table class="live" data-testid="earth-table"><thead><tr>' +
       '<th>No.</th><th class="left">Location</th><th class="left">Position</th><th>Ohm</th></tr></thead><tbody>' +
       (body || '<tr><td colspan="4">No points yet.</td></tr>') + '</tbody></table></div>' +
       (table.highest != null ? '<p class="note" data-testid="earth-highest" style="margin-top:6px">Highest reading ' + esc(String(table.highest)) + ' ohm.</p>' : '');
+    wireLiveEdits(rec);
   }
 }
 function refreshLive(rec) {
@@ -1686,7 +1818,7 @@ function alignBody(rec, sets) {
     '<div class="card"><h2>This pump</h2>' + unitChoices(sets, rec.pumpSetId, rec.pumpNo) +
     field('unitSerial', 'Serial no.', rec.serial || '', 'serial', { full: true }) +
     '</div>' +
-    '<div class="card" id="liveResultsCard" data-testid="live-results"><h2>Results</h2><div id="liveResults"></div></div>' +
+    '<div class="card" id="liveResultsCard" data-testid="live-results"><h2>Results</h2><div id="liveResults"></div><p class="note" id="liveResultsHint" data-testid="live-results-hint" hidden></p></div>' +
     axis('parallel', 'Parallel alignment') + axis('angular', 'Angular alignment') +
     '<div class="card"><h2>Procedure</h2><p class="note">Parallel: dial gauge arrangement as in the sketch, rotate the coupling 360° and record A, B, C and D. Angular: insert the pin and bush, bring the pump and motor together, and record the same four points. Each point has a Top reading and a Side reading.</p></div>';
 }
@@ -1708,7 +1840,7 @@ function vibBody(rec, sets) {
     '<div class="card"><h2>Pumps on this form</h2><div class="seg"><button type="button" data-count="2" aria-pressed="' + (rec.pumps.length !== 3) + '">2 pumps</button>' +
     '<button type="button" data-count="3" aria-pressed="' + (rec.pumps.length === 3) + '">3 pumps</button></div>' +
     '<p class="note" style="margin-top:8px">Base plate and motor body have no bearing temperature. Noise is once per pump. Only the 70 °C bearing limit is marked.</p></div>' +
-    '<div class="card" id="liveResultsCard" data-testid="live-results"><h2>Results</h2><div id="liveResults"></div></div>' + blocks;
+    '<div class="card" id="liveResultsCard" data-testid="live-results"><h2>Results</h2><div id="liveResults"></div><p class="note" id="liveResultsHint" data-testid="live-results-hint" hidden></p></div>' + blocks;
 }
 function vibIn(pi, i, axis, label, value) {
   return '<div class="f"><label>' + label + '</label><input class="in" data-pump="' + pi + '" data-part="' + i + '" data-axis="' + axis + '" value="' + esc(value) + '" autocomplete="off"></div>';
@@ -1785,14 +1917,14 @@ function earthBody(rec, fileMap) {
       '<button type="button" class="btn ghost" data-del-drawing="' + esc(d.id) + '" data-testid="earth-drawing-delete">Delete</button></div></div></div>';
   }).join('');
   return commonHead(rec) +
-    '<div class="card" id="liveResultsCard" data-testid="live-results"><h2>Results</h2><div id="liveResults"></div></div>' +
-    rows +
-    '<div class="rowbtns"><button class="btn" id="addRow" type="button">+ Row</button><button class="btn ghost" id="stdRows" type="button">Standard tank list</button></div>' +
-    '<p class="note" style="margin:8px 0 12px">Readings can be a number or N/A. There is no ohm limit on this form.</p>' +
     '<div class="card" data-testid="earth-plans"><h2>Site plans</h2>' +
     '<button class="btn" type="button" id="addPlan" data-testid="add-site-plan">Add site plan</button>' +
     (plans ? '<div class="planlist">' + plans + '</div>' : '<p class="note" style="margin-top:8px">Add a drawing, then mark each earth point on it.</p>') +
-    '</div>';
+    '</div>' +
+    '<div class="card" id="liveResultsCard" data-testid="live-results"><h2>Results</h2><div id="liveResults"></div><p class="note" id="liveResultsHint" data-testid="live-results-hint" hidden></p></div>' +
+    rows +
+    '<div class="rowbtns"><button class="btn" id="addRow" type="button">+ Row</button><button class="btn ghost" id="stdRows" type="button">Standard tank list</button></div>' +
+    '<p class="note" style="margin:8px 0 12px">Readings can be a number or N/A. There is no ohm limit on this form.</p>';
 }
 
 function wireTest(rec, sets) {
