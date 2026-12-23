@@ -1,10 +1,10 @@
 # IHT Pump Tests
 
-Phone forms for the LAP (Lembaga Air Perak) water-tank tests used by Ipoh Hydrotech Engineering. A technician picks a Project Management project, fills the test at site, and the office downloads a PDF.
+Phone forms for the LAP (Lembaga Air Perak) and EO water-tank tests used by Ipoh Hydrotech Engineering. A technician picks a Project Management project of type LAP or EO, or adds a test-only project that is not in Project Management, fills the test at site, and the office downloads a PDF.
 
 The page is a single `index.html`, plus `js/`, `vendor/` and icons. It is meant to be served later at `https://hydrotech3386.github.io/iht-pump-test/`. GitHub Pages is not turned on by this repo.
 
-Sign in with the same account as Project Management (`iht-project-schedule`). Projects are read from `pm/projects`. Tests and pump sets are written under `pm/tests/`. That path does not exist in the database rules yet. Until the rules below are deployed from the Project Management repo, the phone keeps the work and the cloud sync reports a problem.
+Sign in with the same account as Project Management (`iht-project-schedule`). Projects are read from `pm/projects`. The list shows only those whose `projectType` is `LAP` or `EO`. A record for a project that is no longer LAP or EO still opens from its link. Tests, pump sets, and test-only projects are written under `pm/tests/`. Test-only projects live at `pm/tests/projects` and stay on the phone even when the Project Management list refreshes. The `pm/tests/projects` write rule is not deployed yet. Until the rules below are deployed from the Project Management repo, the phone keeps the work and the cloud sync reports a problem.
 
 ## What is on a project
 
@@ -27,7 +27,7 @@ Each form has Contractor, QP (M&E consultant on the earthing form) and LAP signa
 
 ## Offline
 
-The phone's working copy is IndexedDB. Edits save there first and sync to Realtime Database when the phone is back online. A phone that has signed in before opens on the cached copy with no signal. The first sign-in needs signal.
+The phone's working copy is IndexedDB. Project Management projects are cached in `projects`. Test-only projects are cached in `testProjects`, so a refresh of `pm/projects` does not delete them. Edits save there first and sync to Realtime Database when the phone is back online. A phone that has signed in before opens on the cached copy with no signal. The first sign-in needs signal.
 
 ## Signatures
 
@@ -44,4 +44,4 @@ npm install
 npm test
 ```
 
-`tests/calc.test.cjs` checks the performance formulas on a synthetic worked example, including the g = 9.81 velocity head. `tests/mapping.test.cjs` checks the manufacturer-curve calibration maths. `tests/ui.spec.cjs` runs the phone UI in a headless browser with Firebase replaced by a local stub. Sample projects in that stub are fictional.
+`tests/calc.test.cjs` checks the performance formulas on a synthetic worked example, including the g = 9.81 velocity head. `tests/mapping.test.cjs` checks the manufacturer-curve calibration maths. `tests/ui.spec.cjs` runs the phone UI in a headless browser with Firebase replaced by a local stub. `tests/project-filter.spec.cjs` checks that only LAP and EO projects are listed, that a test-only project can be added offline, and that tests on a project are listed newest first. Sample projects in that stub are fictional.
