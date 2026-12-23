@@ -84,8 +84,11 @@ label.btn{position:relative}
 label.btn input,.pick input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
 .btn+label.btn,label.btn+.btn{margin-top:8px}
 .btn.docpick{display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left}
+.btn.docpick.plan-doc{flex-direction:column;align-items:stretch;gap:2px}
 .doc-name{min-width:0}
+.doc-meta{font-size:12px;color:var(--muted);font-weight:600}
 .rec-badge{flex:none;font-size:11px;line-height:1.3;font-weight:700;padding:2px 7px;border-radius:99px;background:rgba(76,210,138,.18);color:var(--ok)}
+#planDocQ{margin-bottom:10px}
 .pick{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px}
 .pick label{position:relative;display:flex;align-items:center;justify-content:center;min-height:48px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--raise);font-weight:700;font-size:13px;text-align:center}
 .thumbs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
@@ -326,6 +329,7 @@ function createMemoryCloud(seed, documents) {
     uploadStarts: {},
     uploadDelay: 0,
     uploadError: null,
+    downloadError: null,
     uploadHold: null,
     _releaseUploads: null,
     setOnline(v) { this.online = v; conns.forEach(cb => cb(v)); },
@@ -380,8 +384,17 @@ function createMemoryCloud(seed, documents) {
       delete this.files[path];
     },
     async download(path) {
+      if (!this.online) { const e = new Error('offline'); e.code = 'OFFLINE'; throw e; }
+      if (this.downloadError) {
+        const e = new Error(this.downloadError.message || 'Download failed');
+        e.code = this.downloadError.code || 'storage/unauthorized';
+        throw e;
+      }
       const f = this.files[path];
       return f && f.blob ? f.blob : null;
+    },
+    seedFile(path, blob, contentType) {
+      this.files[path] = { contentType: contentType || (blob && blob.type) || 'application/octet-stream', size: blob ? blob.size : 0, blob: blob };
     },
     async fileUrl() { return ''; },
     async call(name, payload) {
@@ -457,7 +470,11 @@ function createFirebaseCloud() {
     async download(path) {
       const url = await fst.ref(path).getDownloadURL();
       const res = await fetch(url);
-      if (!res.ok) throw new Error('Could not download the file');
+      if (!res.ok) {
+        const e = new Error('Could not download the file');
+        e.code = res.status === 403 || res.status === 401 ? 'storage/unauthorized' : 'storage/unknown';
+        throw e;
+      }
       return await res.blob();
     },
     async fileUrl(path) { return await fst.ref(path).getDownloadURL(); },
@@ -1747,7 +1764,7 @@ async function renderTest(id, my) {
   if (rec.type === 'perf') body = perfBody(rec, sets);
   else if (rec.type === 'align') body = alignBody(rec, sets);
   else if (rec.type === 'vib') body = vibBody(rec, sets);
-  else body = earthBody(rec, fileMap);
+  else body = earthBody(rec, fileMap, project);
   const keepCap = $('#mediaCap') ? $('#mediaCap').value : '';
   app.innerHTML = head(TYPE_LABEL[rec.type] || 'Test', true) + '<main>' +
     '<p class="note" style="margin-bottom:10px">' + esc(project ? project.name : '') + (project && project.client ? ' · ' + esc(project.client) : '') + '</p>' +
@@ -1889,7 +1906,7 @@ function drawingPins(rec, drawingId) {
     return { n: i + 1, label: earthPinLabel(i), x: pin.x, y: pin.y };
   }).filter(Boolean);
 }
-function earthBody(rec, fileMap) {
+function earthBody(rec, fileMap, project) {
   fileMap = fileMap || {};
   const drawings = earthDrawings(rec);
   const rows = (rec.rows || []).map((row, i) => {
@@ -1923,9 +1940,11 @@ function earthBody(rec, fileMap) {
       (canRetry ? '<button type="button" class="btn ghost" data-retry-drawing="' + esc(d.id) + '">Retry</button>' : '') +
       '<button type="button" class="btn ghost" data-del-drawing="' + esc(d.id) + '" data-testid="earth-drawing-delete">Delete</button></div></div></div>';
   }).join('');
+  const fromPm = project && !isTestProject(project);
   return commonHead(rec) +
     '<div class="card" data-testid="earth-plans"><h2>Site plans</h2>' +
     '<button class="btn" type="button" id="addPlan" data-testid="add-site-plan">Add site plan</button>' +
+    (fromPm ? '<button class="btn ghost" type="button" id="importPlan" data-testid="earth-plan-import">From project files</button>' : '') +
     (plans ? '<div class="planlist">' + plans + '</div>' : '<p class="note" style="margin-top:8px">Add a drawing, then mark each earth point on it.</p>') +
     '</div>' +
     '<div class="card" id="liveResultsCard" data-testid="live-results"><h2>Results</h2><div id="liveResults"></div><p class="note" id="liveResultsHint" data-testid="live-results-hint" hidden></p></div>' +
@@ -2089,6 +2108,8 @@ async function wireEarthPlans(rec) {
   if (rec.type !== 'earth') return;
   const add = $('#addPlan');
   if (add) add.onclick = () => openEarthPlanCapture(rec);
+  const fromPm = $('#importPlan');
+  if (fromPm) fromPm.onclick = () => openEarthPlanImport(rec);
   app.querySelectorAll('[data-earth-pin]').forEach(b => b.onclick = () => startEarthPin(rec, +b.dataset.earthPin));
   app.querySelectorAll('[data-drawing-cap]').forEach(el => el.oninput = () => {
     const d = earthDrawings(rec).find(x => x.id === el.dataset.drawingCap);
@@ -2142,16 +2163,95 @@ async function drawingBlobFromFile(file) {
   }
   return (await shrink(file, 1920, 0.82)).blob;
 }
-async function addEarthDrawing(rec, file) {
+function planDocKind(d) {
+  const t = String((d && d.type) || '').toLowerCase();
+  const n = String((d && d.name) || '').toLowerCase();
+  if (t === 'application/pdf' || /\.pdf$/.test(n)) return 'PDF';
+  return 'Image';
+}
+function planDocWhen(d) {
+  const raw = String((d && (d.uploadedAt || d.createdAt)) || '');
+  return dmy(raw) || '';
+}
+function downloadFailMessage(e) {
+  const code = String((e && e.code) || '');
+  const msg = String((e && e.message) || '');
+  if (!online || code === 'OFFLINE' || /offline/i.test(msg)) {
+    return 'No signal. This project file needs a download. The drawing was not added.';
+  }
+  if (/unauthorized|permission|denied|unauthenticated|403|401/i.test(code + ' ' + msg)) {
+    return 'Could not download that project file. You may not have access, or it may have been removed. The drawing was not added.';
+  }
+  return 'Could not download that project file. The drawing was not added.';
+}
+async function openEarthPlanImport(rec) {
+  const docs = (await by('documents', 'projectId', rec.projectId))
+    .filter(d => C.isCurveReadable(d))
+    .sort((a, b) => String(b.uploadedAt || b.createdAt || '').localeCompare(String(a.uploadedAt || a.createdAt || '')));
+  const row = d => '<button type="button" class="btn docpick plan-doc" data-doc="' + esc(d.id) + '" data-testid="plan-doc-pick">' +
+    '<span class="doc-name">' + esc(d.name || d.storagePath) + '</span>' +
+    '<span class="doc-meta">' + esc([planDocKind(d), planDocWhen(d)].filter(Boolean).join(' · ')) + '</span></button>';
+  const o = sheet('<h3>Project files</h3><p class="note" style="margin-bottom:10px">PDFs and images already stored for this project in Project Management. Newest first.</p>' +
+    (docs.length > 6 ? '<input class="in" id="planDocQ" data-testid="plan-doc-search" placeholder="Search files" autocomplete="off">' : '') +
+    '<div id="planDocList">' +
+    (docs.length ? docs.map(row).join('') : '<p class="note" data-testid="plan-doc-empty">No PDF or image documents on this project yet.</p>') +
+    '</div><button class="btn ghost" id="planDocX" type="button">Cancel</button>');
+  $('#planDocX', o).onclick = () => o.remove();
+  const list = $('#planDocList', o);
+  const search = $('#planDocQ', o);
+  const paint = () => {
+    const q = search ? search.value.trim().toLowerCase() : '';
+    const shown = q ? docs.filter(d => String(d.name || d.storagePath || '').toLowerCase().indexOf(q) >= 0) : docs;
+    list.innerHTML = shown.length ? shown.map(row).join('') : '<p class="note">No files match that search.</p>';
+    wirePicks();
+  };
+  const wirePicks = () => {
+    list.querySelectorAll('[data-doc]').forEach(b => b.onclick = async () => {
+      const doc = docs.find(d => d.id === b.dataset.doc);
+      o.remove();
+      if (!doc) return;
+      await importEarthPlanDoc(rec, doc);
+    });
+  };
+  if (search) search.oninput = paint;
+  wirePicks();
+}
+async function importEarthPlanDoc(rec, doc) {
+  const busy = sheet('<div class="spin"></div><h3 style="text-align:center">Importing the drawing…</h3>');
+  try {
+    if (!online) throw new Error(downloadFailMessage({ code: 'OFFLINE', message: 'offline' }));
+    if (!doc || !doc.storagePath) throw new Error('That project file has no stored copy to download. The drawing was not added.');
+    let blob;
+    try { blob = await cloud.download(doc.storagePath); }
+    catch (e) { throw new Error(downloadFailMessage(e)); }
+    if (!blob) throw new Error('Could not download that project file. The drawing was not added.');
+    const name = doc.name || 'Site plan';
+    const type = doc.type || blob.type || (/\.pdf$/i.test(name) ? 'application/pdf' : 'image/jpeg');
+    const file = new File([blob], name, { type: type, lastModified: Date.now() });
+    await flush();
+    const current = await get('records', rec.id) || rec;
+    await addEarthDrawing(current, file, { caption: name, sourceDocId: doc.id });
+    if (busy.isConnected) busy.remove();
+    await route(true);
+  } catch (e) {
+    if (busy.isConnected) busy.remove();
+    const msg = e && e.message;
+    toast(msg && msg !== 'offline' ? msg : downloadFailMessage(e));
+  }
+}
+async function addEarthDrawing(rec, file, extra) {
+  extra = extra || {};
   const blob = await drawingBlobFromFile(file);
   const id = uid();
   const path = mediaPath(rec.projectId, rec.id, id + '.jpg');
   rec.drawings = earthDrawings(rec);
-  const caption = 'Site plan ' + (rec.drawings.length + 1);
-  rec.drawings.push({
+  const caption = extra.caption || ('Site plan ' + (rec.drawings.length + 1));
+  const drawing = {
     id: id, path: path, type: 'image/jpeg', caption: caption, size: blob.size,
     takenAt: file.lastModified || Date.now(), uploadedBy: (me && me.email) || '', kind: 'site-plan'
-  });
+  };
+  if (extra.sourceDocId) drawing.sourceDocId = extra.sourceDocId;
+  rec.drawings.push(drawing);
   await put('files', {
     id: id, ownerStore: 'records', ownerId: rec.id, blob: blob, path: path, type: 'image/jpeg',
     status: 'queued', progress: 0, caption: caption
@@ -3897,6 +3997,12 @@ async function boot() {
       stub(name, fn) { cloud.handlers[name] = fn; },
       calls() { return cloud.calls; },
       setDocuments: docs => replaceDocuments(docs || {}),
+      seedCloudFile(path, bytes, type) {
+        const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+        cloud.seedFile(path, new Blob([u8], { type: type || 'application/octet-stream' }), type);
+      },
+      failDownloads(message, code) { cloud.downloadError = { message: message || 'Download failed', code: code || 'storage/unauthorized' }; },
+      allowDownloads() { cloud.downloadError = null; },
       refreshProjects: () => replaceProjects(SEED_PROJECTS).then(remoteChanged),
       syncNow: () => pushAll(),
       holdUploads() { cloud.holdUploads(); },
