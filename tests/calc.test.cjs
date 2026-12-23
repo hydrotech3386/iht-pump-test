@@ -589,3 +589,51 @@ test('alignment table marks the largest offset and earthing marks the highest oh
   assert.equal(earth.rows[3].ohm, '');
   assert.equal(calc.earthingTable({ rows: [{ ohm: '' }] }).highest, null);
 });
+
+test('earthing ohm limits match MSB and DB tokens and pass at the limit value', () => {
+  assert.equal(calc.EARTH_MSB_DB_LIMIT, 5);
+  assert.equal(calc.EARTH_OTHER_LIMIT, 10);
+  ['MSB', 'msb', 'MSB 1', 'DB-2', 'Pump house DB', 'Main switch board (MSB)', 'db', 'MSB1'].forEach(loc => {
+    assert.equal(calc.earthBoardLocation(loc), true, loc);
+    assert.equal(calc.earthOhmLimit(loc), 5, loc);
+    assert.equal(calc.earthOhmLimitText(loc), '≤ 5', loc);
+  });
+  ['SSB', 'Dbox', 'Pump house', 'MSBoard', 'ADBoard', ''].forEach(loc => {
+    assert.equal(calc.earthBoardLocation(loc), false, loc);
+    assert.equal(calc.earthOhmLimit(loc), 10, loc);
+    assert.equal(calc.earthOhmLimitText(loc), '≤ 10', loc);
+  });
+  assert.equal(calc.overEarthOhm('MSB', '5.0'), false);
+  assert.equal(calc.overEarthOhm('MSB', '5'), false);
+  assert.equal(calc.overEarthOhm('MSB', '5.01'), true);
+  assert.equal(calc.overEarthOhm('DB-2', '6'), true);
+  assert.equal(calc.overEarthOhm('Pump house', '6'), false);
+  assert.equal(calc.overEarthOhm('Pump house', '10.0'), false);
+  assert.equal(calc.overEarthOhm('Pump house', '10'), false);
+  assert.equal(calc.overEarthOhm('Pump house', '10.01'), true);
+  assert.equal(calc.overEarthOhm('MSB', 'N/A'), false);
+  assert.equal(calc.overEarthOhm('MSB', ''), false);
+  assert.equal(calc.overEarthOhm('Pump house', 'N/A'), false);
+
+  const table = calc.earthingTable({
+    rows: [
+      { location: 'MSB', position: 'Point 1', ohm: '6' },
+      { location: 'Pump house', position: 'Point 2', ohm: '6' },
+      { location: 'DB-2', position: 'Point 3', ohm: '5.0' },
+      { location: 'Suction tank', position: 'Point 4', ohm: 'N/A' },
+      { location: 'MSB 1', position: 'Point 5', ohm: '5.01' },
+      { location: 'Tank', position: 'Point 6', ohm: '10.0' },
+      { location: 'Tank', position: 'Point 7', ohm: '10.01' }
+    ]
+  });
+  assert.equal(table.rows[0].limitText, '≤ 5');
+  assert.equal(table.rows[0].over, true);
+  assert.equal(table.rows[1].limitText, '≤ 10');
+  assert.equal(table.rows[1].over, false);
+  assert.equal(table.rows[2].over, false);
+  assert.equal(table.rows[3].over, false);
+  assert.equal(table.rows[4].over, true);
+  assert.equal(table.rows[5].over, false);
+  assert.equal(table.rows[6].over, true);
+  assert.equal(table.highest, 10.01);
+});

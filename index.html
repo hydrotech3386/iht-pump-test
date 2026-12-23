@@ -143,6 +143,8 @@ table.perf td.neg{color:#e0a15a}
 table.perf th.left,table.perf td.left,table.live th.left,table.live td.left{text-align:left}
 table.perf td.hot,table.perf td.peak,table.live td.hot,table.live td.peak{color:var(--warn);font-weight:700}
 table.perf td.peak,table.live td.peak{background:rgba(255,180,84,.14)}
+table.live td.over{color:var(--red);font-weight:700}
+.earthover{display:block;font-size:10px;font-weight:700;color:var(--red);line-height:1.2}
 table.live{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;font-size:13px}
 table.live th,table.live td{padding:6px 6px;white-space:nowrap;border-bottom:1px solid var(--line);text-align:right;background:var(--card);font-variant-numeric:tabular-nums}
 table.live th{font-size:10px;color:var(--muted);font-weight:700}
@@ -1605,9 +1607,12 @@ function applyLiveEdit(rec, el, raw) {
     return true;
   }
   if (kind === 'earth') {
-    rec.rows[+el.dataset.editRi][el.dataset.editRf] = text;
+    const row = rec.rows[+el.dataset.editRi];
+    row[el.dataset.editRf] = text;
     const input = app.querySelector('input[data-ri="' + el.dataset.editRi + '"][data-rf="' + el.dataset.editRf + '"]');
     if (input) input.value = text;
+    const ohm = app.querySelector('input[data-ri="' + el.dataset.editRi + '"][data-rf="ohm"]');
+    if (ohm) ohm.classList.toggle('bad', C.overEarthOhm(row.location, row.ohm));
     return true;
   }
   return false;
@@ -1709,11 +1714,13 @@ function paintLive(rec) {
       liveCell(String(row.n)) +
       liveCell(row.location, 'left', 'earth-' + i + '-location', { live: 'earth', 'edit-ri': String(i), 'edit-rf': 'location' }) +
       liveCell(row.position, 'left', 'earth-' + i + '-position', { live: 'earth', 'edit-ri': String(i), 'edit-rf': 'position' }) +
-      liveCell(row.ohm, row.peak ? 'peak' : '', 'earth-' + i + '-ohm', { live: 'earth', 'edit-ri': String(i), 'edit-rf': 'ohm' }) +
+      liveCell(row.ohm, row.over ? 'over' : (row.peak ? 'peak' : ''), 'earth-' + i + '-ohm', { live: 'earth', 'edit-ri': String(i), 'edit-rf': 'ohm' }) +
+      '<td class="' + (row.over ? 'over' : '') + '" data-testid="earth-' + i + '-limit">' + esc(row.limitText) +
+        (row.over ? '<span class="earthover" data-testid="earth-' + i + '-over">Over limit</span>' : '') + '</td>' +
       '</tr>').join('');
     host.innerHTML = '<div class="hscroll"><table class="live" data-testid="earth-table"><thead><tr>' +
-      '<th>No.</th><th class="left">Location</th><th class="left">Position</th><th>Ohm</th></tr></thead><tbody>' +
-      (body || '<tr><td colspan="4">No points yet.</td></tr>') + '</tbody></table></div>' +
+      '<th>No.</th><th class="left">Location</th><th class="left">Position</th><th>Ohm</th><th>Limit</th></tr></thead><tbody>' +
+      (body || '<tr><td colspan="5">No points yet.</td></tr>') + '</tbody></table></div>' +
       (table.highest != null ? '<p class="note" data-testid="earth-highest" style="margin-top:6px">Highest reading ' + esc(String(table.highest)) + ' ohm.</p>' : '');
     wireLiveEdits(rec);
   }
@@ -1893,7 +1900,7 @@ function earthBody(rec, fileMap) {
       '<button type="button" class="earthpin" data-earth-pin="' + i + '" data-testid="earth-pin-' + i + '" aria-label="Mark point ' + (i + 1) + ' on a site plan">📍</button></h2><div class="grid">' +
       '<div class="f full"><label>Location</label><input class="in" data-ri="' + i + '" data-rf="location" value="' + esc(row.location) + '" autocomplete="off"></div>' +
       '<div class="f"><label>Position</label><input class="in" data-ri="' + i + '" data-rf="position" value="' + esc(row.position) + '" autocomplete="off"></div>' +
-      '<div class="f"><label>Reading (ohm)</label><input class="in" data-ri="' + i + '" data-rf="ohm" value="' + esc(row.ohm) + '" autocomplete="off"></div>' +
+      '<div class="f"><label>Reading (ohm)</label><input class="in' + (C.overEarthOhm(row.location, row.ohm) ? ' bad' : '') + '" data-ri="' + i + '" data-rf="ohm" value="' + esc(row.ohm) + '" autocomplete="off"></div>' +
       '</div>' + (marked ? '' : '<p class="earthmiss" data-testid="earth-unmarked-' + i + '">not marked</p>') +
       '<button class="btn ghost" data-del-row="' + i + '" type="button" style="margin-top:8px">Remove</button></div>';
   }).join('');
@@ -1924,7 +1931,7 @@ function earthBody(rec, fileMap) {
     '<div class="card" id="liveResultsCard" data-testid="live-results"><h2>Results</h2><div id="liveResults"></div><p class="note" id="liveResultsHint" data-testid="live-results-hint" hidden></p></div>' +
     rows +
     '<div class="rowbtns"><button class="btn" id="addRow" type="button">+ Row</button><button class="btn ghost" id="stdRows" type="button">Standard tank list</button></div>' +
-    '<p class="note" style="margin:8px 0 12px">Readings can be a number or N/A. There is no ohm limit on this form.</p>';
+    '<p class="note" style="margin:8px 0 12px">Limit: MSB and DB 5 ohm max, others 10 ohm max.</p>';
 }
 
 function wireTest(rec, sets) {
@@ -2043,7 +2050,12 @@ function wireTest(rec, sets) {
     route(true);
   });
   app.querySelectorAll('[data-ri]').forEach(el => el.oninput = () => {
-    rec.rows[+el.dataset.ri][el.dataset.rf] = el.value;
+    const row = rec.rows[+el.dataset.ri];
+    row[el.dataset.rf] = el.value;
+    if (el.dataset.rf === 'ohm' || el.dataset.rf === 'location') {
+      const ohm = app.querySelector('input[data-ri="' + el.dataset.ri + '"][data-rf="ohm"]');
+      if (ohm) ohm.classList.toggle('bad', C.overEarthOhm(row.location, row.ohm));
+    }
     queueSave('records', rec);
     refreshLive(rec);
   });

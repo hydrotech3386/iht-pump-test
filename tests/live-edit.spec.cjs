@@ -33,6 +33,10 @@ async function startProject(page) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/?e2e=1&fresh=1&xmas=0');
   await page.getByRole('button', { name: /Taman Mawar Tank/ }).click();
+  await page.getByTestId('add-pump').click();
+  await page.locator('#pmake').fill('Acme Pumps');
+  await page.locator('#pmodel').fill('CP-45');
+  await page.locator('#bk').click();
 }
 
 async function commitLive(page, testid, value) {
