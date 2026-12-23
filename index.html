@@ -1731,14 +1731,13 @@ function paintLive(rec) {
       liveCell(String(row.n)) +
       liveCell(row.location, 'left', 'earth-' + i + '-location', { live: 'earth', 'edit-ri': String(i), 'edit-rf': 'location' }) +
       liveCell(row.position, 'left', 'earth-' + i + '-position', { live: 'earth', 'edit-ri': String(i), 'edit-rf': 'position' }) +
-      liveCell(row.ohm, row.over ? 'over' : (row.peak ? 'peak' : ''), 'earth-' + i + '-ohm', { live: 'earth', 'edit-ri': String(i), 'edit-rf': 'ohm' }) +
+      liveCell(row.ohm, row.over ? 'over' : '', 'earth-' + i + '-ohm', { live: 'earth', 'edit-ri': String(i), 'edit-rf': 'ohm' }) +
       '<td class="' + (row.over ? 'over' : '') + '" data-testid="earth-' + i + '-limit">' + esc(row.limitText) +
         (row.over ? '<span class="earthover" data-testid="earth-' + i + '-over">Over limit</span>' : '') + '</td>' +
       '</tr>').join('');
     host.innerHTML = '<div class="hscroll"><table class="live" data-testid="earth-table"><thead><tr>' +
       '<th>No.</th><th class="left">Location</th><th class="left">Position</th><th>Ohm</th><th>Limit</th></tr></thead><tbody>' +
-      (body || '<tr><td colspan="5">No points yet.</td></tr>') + '</tbody></table></div>' +
-      (table.highest != null ? '<p class="note" data-testid="earth-highest" style="margin-top:6px">Highest reading ' + esc(String(table.highest)) + ' ohm.</p>' : '');
+      (body || '<tr><td colspan="5">No points yet.</td></tr>') + '</tbody></table></div>';
     wireLiveEdits(rec);
   }
 }

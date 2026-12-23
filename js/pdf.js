@@ -988,8 +988,8 @@ function ensure(doc, y, need) {
         liveBox(doc, x + cols[0] + cols[1], y, cols[2], 6.4, row.position, { size: 7 });
         liveBox(doc, x + cols[0] + cols[1] + cols[2], y, cols[3], 6.4, ohmText, {
           size: 7,
-          color: row.over ? red : (row.peak ? amber : 20),
-          fill: row.over ? [255, 228, 230] : (row.peak ? [255, 236, 210] : null)
+          color: row.over ? red : 20,
+          fill: row.over ? [255, 228, 230] : null
         });
         liveBox(doc, x + cols[0] + cols[1] + cols[2] + cols[3], y, cols[4], 6.4, row.limitText, {
           size: 7,
@@ -997,13 +997,6 @@ function ensure(doc, y, need) {
         });
         y += 6.4;
       });
-      if (table.highest != null) {
-        y += 6;
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9);
-        doc.setTextColor(20);
-        doc.text('Highest reading ' + table.highest + ' ohm.', margin, y);
-      }
     }
     footer(doc);
   }

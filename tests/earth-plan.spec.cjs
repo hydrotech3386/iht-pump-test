@@ -167,13 +167,14 @@ test('earth site plans, pins, offline reload, row delete, and PDF pages', async 
   expect(parsed.count).toBe(5);
   expect(parsed.text).toContain('EARTHING TEST REPORT');
   expect(parsed.text).toContain('Pump house');
-  expect(parsed.text).toContain('Highest reading');
+  expect(parsed.text).toContain('Results');
+  expect(parsed.text).not.toContain('Highest reading');
   expect(parsed.text).toContain('Test point photos');
   expect(parsed.text).toContain('Site plan 1');
   expect(parsed.text).toContain('Site plan 2');
   expect(parsed.text).toContain('Marked: E1');
   expect(parsed.text).toContain('Marked: E2');
-  const resultsAt = pageIndex(parsed.pages, 'Highest reading');
+  const resultsAt = pageIndex(parsed.pages, 'Results');
   const photosAt = pageIndex(parsed.pages, 'Test point photos');
   const plan1At = pageIndex(parsed.pages, 'Site plan 1');
   const plan2At = pageIndex(parsed.pages, 'Site plan 2');
@@ -249,7 +250,8 @@ test('earth site plans, pins, offline reload, row delete, and PDF pages', async 
   expect(parsedAfter.count).toBe(4);
   expect(parsedAfter.text).toContain('Marked: E1');
   expect(parsedAfter.text).not.toContain('Marked: E2');
-  expect(pageIndex(parsedAfter.pages, 'Site plan 1')).toBeGreaterThan(pageIndex(parsedAfter.pages, 'Highest reading'));
+  expect(parsedAfter.text).not.toContain('Highest reading');
+  expect(pageIndex(parsedAfter.pages, 'Site plan 1')).toBeGreaterThan(pageIndex(parsedAfter.pages, 'Results'));
 });
 
 async function savePdf(page, filename) {

@@ -549,7 +549,7 @@ test('vibration table takes the highest of X Y Z and leaves blanks blank', () =>
   assert.equal(table[0].rows[2].hot, false);
 });
 
-test('alignment table marks the largest offset and earthing marks the highest ohm', () => {
+test('alignment table marks the largest offset and earthing lists each ohm reading', () => {
   const align = calc.alignmentTable({
     parallel: {
       A: { top: '0.10', side: '-0.40' },
@@ -581,13 +581,13 @@ test('alignment table marks the largest offset and earthing marks the highest oh
       { location: 'Tank', position: 'Point 4', ohm: '' }
     ]
   });
-  assert.equal(earth.highest, 3.5);
-  assert.equal(earth.rows[2].peak, true);
-  assert.equal(earth.rows[0].peak, false);
+  assert.equal(earth.rows[2].ohm, '3.5');
+  assert.equal(earth.rows[0].ohm, '1.2');
   assert.equal(earth.rows[1].ohm, 'N/A');
-  assert.equal(earth.rows[1].peak, false);
   assert.equal(earth.rows[3].ohm, '');
-  assert.equal(calc.earthingTable({ rows: [{ ohm: '' }] }).highest, null);
+  assert.equal(Object.prototype.hasOwnProperty.call(earth.rows[2], 'peak'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(earth, 'highest'), false);
+  assert.equal(calc.earthingTable({ rows: [{ ohm: '' }] }).rows[0].ohm, '');
 });
 
 test('earthing ohm limits match MSB and DB tokens and pass at the limit value', () => {
@@ -635,5 +635,5 @@ test('earthing ohm limits match MSB and DB tokens and pass at the limit value', 
   assert.equal(table.rows[4].over, true);
   assert.equal(table.rows[5].over, false);
   assert.equal(table.rows[6].over, true);
-  assert.equal(table.highest, 10.01);
+  assert.equal(table.rows[6].ohm, '10.01');
 });
