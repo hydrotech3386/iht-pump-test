@@ -1,6 +1,6 @@
 /* Offline shell: serve the cached app immediately, and refresh the cache
    when a phone next has signal. */
-const CACHE = 'pump-test-v21';
+const CACHE = 'pump-test-v22';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const ASSETS = [
   './js/calc.js',
   './js/pdf.js',
   './js/mark.js',
+  './js/earth-plan.js',
   './js/xmas.js',
   './vendor/jspdf.umd.min.js',
   './vendor/pdf.min.js',

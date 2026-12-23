@@ -498,7 +498,7 @@ function ensure(doc, y, need) {
     return doc;
   }
 
-  function earthDoc(rec) {
+  function earthDoc(rec, ctx) {
     const doc = newDoc('p');
     wordmark(doc, 12, 8);
     doc.setFont('helvetica', 'bold');
@@ -558,6 +558,46 @@ function ensure(doc, y, need) {
     sigBlock(doc, 112, b + 8, 86, 'Acknowledged by (Lembaga Air Perak):', sig.lap);
     footer(doc);
     return doc;
+  }
+
+  function earthDrawingPages(doc, ctx) {
+    const drawings = (ctx && ctx.earthDrawings) || [];
+    drawings.forEach(function (d) {
+      if (!d) return;
+      try {
+        doc.addPage();
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(14);
+        doc.setTextColor(20);
+        const caption = txt(d.caption) || 'Site plan';
+        doc.text(caption, 14, 16);
+        const pins = (d.pins || []).filter(Boolean);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.text(pins.length ? ('Marked: ' + pins.join(', ')) : 'No earth points marked on this drawing.', 14, 22);
+        const pageW = doc.internal.pageSize.getWidth();
+        const pageH = doc.internal.pageSize.getHeight();
+        const maxW = pageW - 28;
+        const maxH = pageH - 48;
+        let w = maxW, h = maxH;
+        if (d.dataUrl) {
+          try {
+            const props = doc.getImageProperties(d.dataUrl);
+            if (props && props.width && props.height) {
+              const ratio = props.width / props.height;
+              h = w / ratio;
+              if (h > maxH) { h = maxH; w = h * ratio; }
+            }
+          } catch (e) { /* use the full frame if the size cannot be read */ }
+          const x = 14 + (maxW - w) / 2;
+          doc.addImage(d.dataUrl, 'JPEG', x, 26, w, h, undefined, 'FAST');
+        } else {
+          doc.setFontSize(10);
+          doc.text('This drawing is not on this phone.', 14, 36);
+        }
+        footer(doc);
+      } catch (e) { /* skip a drawing page that will not embed */ }
+    });
   }
 
   function targetRows(rec, rawSet) {
@@ -1097,6 +1137,7 @@ function ensure(doc, y, need) {
     else throw new Error('Unknown test type');
     if (rec.type !== 'perf') appendLiveResults(doc, rec);
     appendPointMedia(doc, ctx.pointMedia || []);
+    if (rec.type === 'earth') earthDrawingPages(doc, ctx);
     appendMedia(doc, ctx.media || []);
     return doc;
   }
