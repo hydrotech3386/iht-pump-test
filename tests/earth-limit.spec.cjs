@@ -88,15 +88,17 @@ test('MSB at 6 ohm is over the limit and a pump house at 6 ohm is not', async ({
   await expect(page.getByTestId('earth-0-limit')).toContainText('≤ 5');
   await expect(page.getByTestId('earth-0-over')).toHaveText('Over limit');
   await expect(page.getByTestId('earth-0-ohm')).toHaveClass(/over/);
+  await expect(page.getByTestId('earth-0-ohm')).not.toHaveClass(/peak/);
   await expect(page.locator('[data-ri="0"][data-rf="ohm"]')).toHaveClass(/bad/);
 
   await expect(page.getByTestId('earth-1-limit')).toContainText('≤ 10');
   await expect(page.getByTestId('earth-1-over')).toHaveCount(0);
   await expect(page.getByTestId('earth-1-ohm')).not.toHaveClass(/over/);
+  await expect(page.getByTestId('earth-1-ohm')).not.toHaveClass(/peak/);
   await expect(page.locator('[data-ri="1"][data-rf="ohm"]')).not.toHaveClass(/bad/);
 
   await expect(page.getByTestId('earth-2-over')).toHaveCount(0);
-  await expect(page.getByTestId('earth-highest')).toContainText('6');
+  await expect(page.getByTestId('earth-highest')).toHaveCount(0);
 
   await pin(page.getByTestId('live-results'));
   await hideToast(page);
@@ -109,5 +111,43 @@ test('MSB at 6 ohm is over the limit and a pump house at 6 ohm is not', async ({
   expect(text).toMatch(/≤\s*10|<=\s*10|<\s*10/);
   expect(text).toContain('MSB');
   expect(text).toContain('Pump house');
-  expect(savePdfPage(pdfPath, path.join(ART, 'pdf-earth-over-limit.png'), 'Highest reading', 'Over limit')).toBe('390');
+  expect(text).not.toContain('Highest reading');
+  expect(savePdfPage(pdfPath, path.join(ART, 'pdf-earth-over-limit.png'), 'Results', 'Over limit')).toBe('390');
+});
+
+test('highest ohm stays unmarked when another row is over the limit', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?e2e=1&fresh=1&xmas=0');
+  await page.getByRole('button', { name: /Taman Mawar Tank/ }).click();
+  await page.getByTestId('new-earth').click();
+
+  await page.locator('[data-ri="0"][data-rf="location"]').fill('MSB');
+  await page.locator('[data-ri="0"][data-rf="position"]').fill('Point 1');
+  await page.locator('[data-ri="0"][data-rf="ohm"]').fill('6');
+  await page.locator('[data-ri="1"][data-rf="location"]').fill('Pump house');
+  await page.locator('[data-ri="1"][data-rf="position"]').fill('Point 2');
+  await page.locator('[data-ri="1"][data-rf="ohm"]').fill('8');
+  await page.locator('[data-ri="2"][data-rf="ohm"]').fill('N/A');
+
+  await expect(page.getByTestId('earth-0-ohm')).toHaveClass(/over/);
+  await expect(page.getByTestId('earth-0-over')).toHaveText('Over limit');
+  await expect(page.getByTestId('earth-0-ohm')).not.toHaveClass(/peak/);
+  await expect(page.getByTestId('earth-1-ohm')).toHaveText('8');
+  await expect(page.getByTestId('earth-1-ohm')).not.toHaveClass(/over/);
+  await expect(page.getByTestId('earth-1-ohm')).not.toHaveClass(/peak/);
+  await expect(page.getByTestId('earth-1-over')).toHaveCount(0);
+  await expect(page.getByTestId('earth-highest')).toHaveCount(0);
+  await expect(page.getByText('Highest reading')).toHaveCount(0);
+
+  await pin(page.getByTestId('live-results'));
+  await hideToast(page);
+  await page.screenshot({ path: path.join(ART, 'phone-earth-highest-no-amber.png'), fullPage: false, scale: 'css' });
+
+  const pdfPath = await grabPdf(page, 'pdf-earth-highest-no-amber.pdf');
+  const text = pdfText(pdfPath);
+  expect(text).toContain('Over limit');
+  expect(text).toContain('Pump house');
+  expect(text).toContain('8');
+  expect(text).not.toContain('Highest reading');
+  expect(savePdfPage(pdfPath, path.join(ART, 'pdf-earth-highest-no-amber.png'), 'Results', 'Over limit')).toBe('390');
 });

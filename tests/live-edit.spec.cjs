@@ -173,7 +173,7 @@ test('alignment live table edits recompute the largest offset, survive reload, a
   expect(text).toContain('0.12');
 });
 
-test('earthing live table edits update the highest reading, survive reload, and show in the PDF', async ({ page }) => {
+test('earthing live table edits update ohm cells, survive reload, and show in the PDF', async ({ page }) => {
   await startProject(page);
   await page.getByTestId('new-earth').click();
 
@@ -182,7 +182,8 @@ test('earthing live table edits update the highest reading, survive reload, and 
   await page.locator('[data-ri="0"][data-rf="ohm"]').fill('1.2');
   await page.locator('[data-ri="1"][data-rf="location"]').fill('Suction tank');
   await page.locator('[data-ri="1"][data-rf="ohm"]').fill('3.5');
-  await expect(page.getByTestId('earth-highest')).toContainText('3.5');
+  await expect(page.getByTestId('earth-1-ohm')).toHaveText('3.5');
+  await expect(page.getByTestId('earth-highest')).toHaveCount(0);
   await expect(page.getByTestId('earth-0-ohm')).toHaveClass(/edit/);
 
   await page.getByTestId('earth-0-ohm').click();
@@ -192,9 +193,9 @@ test('earthing live table edits update the highest reading, survive reload, and 
   await page.getByTestId('live-edit').press('Enter');
   await expect(page.getByTestId('live-edit')).toHaveCount(0);
   await expect(page.getByTestId('earth-0-ohm')).toHaveText('4.1');
-  await expect(page.getByTestId('earth-0-ohm')).toHaveClass(/peak/);
+  await expect(page.getByTestId('earth-0-ohm')).not.toHaveClass(/peak/);
   await expect(page.getByTestId('earth-1-ohm')).not.toHaveClass(/peak/);
-  await expect(page.getByTestId('earth-highest')).toContainText('4.1');
+  await expect(page.getByTestId('earth-highest')).toHaveCount(0);
   await expect(page.locator('[data-ri="0"][data-rf="ohm"]')).toHaveValue('4.1');
 
   await commitLive(page, 'earth-0-location', 'Elevated tank');
@@ -204,12 +205,13 @@ test('earthing live table edits update the highest reading, survive reload, and 
 
   await commitLive(page, 'earth-1-ohm', 'N/A');
   await expect(page.getByTestId('earth-1-ohm')).toHaveText('N/A');
-  await expect(page.getByTestId('earth-highest')).toContainText('4.1');
+  await expect(page.getByTestId('earth-0-ohm')).toHaveText('4.1');
+  await expect(page.getByTestId('earth-highest')).toHaveCount(0);
   await expect(page.locator('[data-ri="1"][data-rf="ohm"]')).toHaveValue('N/A');
 
   await page.locator('[data-ri="0"][data-rf="ohm"]').fill('2.2');
   await expect(page.getByTestId('earth-0-ohm')).toHaveText('2.2');
-  await expect(page.getByTestId('earth-highest')).toContainText('2.2');
+  await expect(page.getByTestId('earth-highest')).toHaveCount(0);
 
   await page.evaluate(() => window.__iht.flush());
   const hash = await page.evaluate(() => location.hash);
@@ -218,7 +220,7 @@ test('earthing live table edits update the highest reading, survive reload, and 
   await expect(page.getByTestId('earth-0-position')).toHaveText('Point 8');
   await expect(page.getByTestId('earth-0-ohm')).toHaveText('2.2');
   await expect(page.getByTestId('earth-1-ohm')).toHaveText('N/A');
-  await expect(page.getByTestId('earth-highest')).toContainText('2.2');
+  await expect(page.getByTestId('earth-highest')).toHaveCount(0);
   await expect(page.locator('[data-ri="0"][data-rf="ohm"]')).toHaveValue('2.2');
 
   const pdfPath = await grabPdf(page, 'pdf-earth-live-edit.pdf');
@@ -227,5 +229,5 @@ test('earthing live table edits update the highest reading, survive reload, and 
   expect(text).toContain('Point 8');
   expect(text).toContain('2.2');
   expect(text).toContain('N/A');
-  expect(text).toContain('Highest reading');
+  expect(text).not.toContain('Highest reading');
 });

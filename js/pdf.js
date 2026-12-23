@@ -580,7 +580,14 @@ function ensure(doc, y, need) {
     drawings.forEach(function (d) {
       if (!d) return;
       try {
-        doc.addPage();
+        let ratio = 1;
+        if (d.dataUrl) {
+          try {
+            const props = doc.getImageProperties(d.dataUrl);
+            if (props && props.width && props.height) ratio = props.width / props.height;
+          } catch (e) { /* keep portrait if the size cannot be read */ }
+        }
+        doc.addPage('a4', ratio > 1.15 ? 'l' : 'p');
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(14);
         doc.setTextColor(20);
@@ -596,14 +603,8 @@ function ensure(doc, y, need) {
         const maxH = pageH - 48;
         let w = maxW, h = maxH;
         if (d.dataUrl) {
-          try {
-            const props = doc.getImageProperties(d.dataUrl);
-            if (props && props.width && props.height) {
-              const ratio = props.width / props.height;
-              h = w / ratio;
-              if (h > maxH) { h = maxH; w = h * ratio; }
-            }
-          } catch (e) { /* use the full frame if the size cannot be read */ }
+          h = w / ratio;
+          if (h > maxH) { h = maxH; w = h * ratio; }
           const x = 14 + (maxW - w) / 2;
           doc.addImage(d.dataUrl, 'JPEG', x, 26, w, h, undefined, 'FAST');
         } else {
@@ -988,8 +989,8 @@ function ensure(doc, y, need) {
         liveBox(doc, x + cols[0] + cols[1], y, cols[2], 6.4, row.position, { size: 7 });
         liveBox(doc, x + cols[0] + cols[1] + cols[2], y, cols[3], 6.4, ohmText, {
           size: 7,
-          color: row.over ? red : (row.peak ? amber : 20),
-          fill: row.over ? [255, 228, 230] : (row.peak ? [255, 236, 210] : null)
+          color: row.over ? red : 20,
+          fill: row.over ? [255, 228, 230] : null
         });
         liveBox(doc, x + cols[0] + cols[1] + cols[2] + cols[3], y, cols[4], 6.4, row.limitText, {
           size: 7,
@@ -997,13 +998,6 @@ function ensure(doc, y, need) {
         });
         y += 6.4;
       });
-      if (table.highest != null) {
-        y += 6;
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9);
-        doc.setTextColor(20);
-        doc.text('Highest reading ' + table.highest + ' ohm.', margin, y);
-      }
     }
     footer(doc);
   }

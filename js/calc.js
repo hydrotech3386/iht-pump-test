@@ -232,24 +232,15 @@
   function earthingTable(rec) {
     rec = rec || {};
     const rows = rec.rows || [];
-    let bestN = null;
-    rows.forEach(function (row) {
-      const n = num(row && row.ohm);
-      if (n === null) return;
-      if (bestN === null || n > bestN) bestN = n;
-    });
     return {
-      highest: bestN,
       rows: rows.map(function (row, i) {
         row = row || {};
-        const n = num(row.ohm);
         const over = overEarthOhm(row.location, row.ohm);
         return {
           n: i + 1,
           location: shownText(row.location),
           position: shownText(row.position),
           ohm: shownText(row.ohm),
-          peak: n !== null && bestN !== null && n === bestN,
           limit: earthOhmLimit(row.location),
           limitText: earthOhmLimitText(row.location),
           over: over

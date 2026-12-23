@@ -242,10 +242,11 @@ test('earthing keeps a photo on the right row after add and remove, shows the li
   await page.locator('[data-ri="1"][data-rf="location"]').fill('Suction tank');
   await page.locator('[data-ri="1"][data-rf="ohm"]').fill('3.5');
   await page.locator('[data-ri="2"][data-rf="ohm"]').fill('N/A');
-  await expect(page.getByTestId('earth-1-ohm')).toHaveClass(/peak/);
+  await expect(page.getByTestId('earth-1-ohm')).not.toHaveClass(/peak/);
   await expect(page.getByTestId('earth-0-ohm')).not.toHaveClass(/peak/);
   await expect(page.getByTestId('earth-2-ohm')).toHaveText('N/A');
-  await expect(page.getByTestId('earth-highest')).toContainText('3.5');
+  await expect(page.getByTestId('earth-1-ohm')).toHaveText('3.5');
+  await expect(page.getByTestId('earth-highest')).toHaveCount(0);
   await pin(page.getByTestId('live-results'));
   await hideToast(page);
   await page.screenshot({ path: path.join(ART, 'phone_earth_live_table.png'), fullPage: false, scale: 'css' });
@@ -295,8 +296,9 @@ test('earthing keeps a photo on the right row after add and remove, shows the li
   const text = pdfText(pdfPath);
   expect(text).toContain('Test point photos');
   expect(text).toContain('Pump house');
-  expect(text).toContain('Highest reading');
-  expect(savePdfPage(pdfPath, path.join(ART, 'pdf_earth_results.png'), 'Results', 'Highest reading')).toBe('390');
+  expect(text).toContain('Suction tank');
+  expect(text).not.toContain('Highest reading');
+  expect(savePdfPage(pdfPath, path.join(ART, 'pdf_earth_results.png'), 'Results', 'Suction tank')).toBe('390');
 
   await page.locator('#bk').click();
   await page.getByTestId('new-earth').click();
