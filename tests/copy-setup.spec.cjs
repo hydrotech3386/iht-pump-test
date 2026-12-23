@@ -73,7 +73,7 @@ test('a pump set takes a quantity, tests pick a numbered pump, and the curve fil
   const projectId = await page.evaluate(async () => (await window.__iht.snapshot()).projects[0].id);
   await page.evaluate(async (id) => {
     await new Promise((res, rej) => {
-      const r = indexedDB.open('iht-pump-test', 2);
+      const r = indexedDB.open('iht-pump-test');
       r.onerror = () => rej(r.error);
       r.onsuccess = () => {
         const db = r.result;

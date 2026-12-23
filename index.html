@@ -65,6 +65,8 @@ textarea.in{min-height:96px;resize:vertical}
 .pill{display:inline-block;margin-top:6px;font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:rgba(255,180,84,.16);color:var(--warn)}
 .pill.ok{background:rgba(76,210,138,.15);color:var(--ok)}
 .pill.mid{background:rgba(233,69,96,.15);color:#ff8a9d}
+.pill.type{margin-top:0;margin-left:6px;vertical-align:middle;font-size:11px;padding:1px 7px;background:rgba(169,179,198,.16);color:var(--muted)}
+.pill.type.test{background:rgba(233,69,96,.15);color:#ff8a9d}
 .grp{font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;margin:18px 2px 8px}
 .grp:first-child{margin-top:4px}
 .empty{text-align:center;color:var(--muted);padding:34px 16px}
@@ -203,8 +205,10 @@ const SEED_DOCUMENTS = {
   }
 };
 const SEED_PROJECTS = {
-  'demo-mawar': { id: 'demo-mawar', name: 'Taman Mawar Tank', client: 'Example Developer Sdn Bhd', site: 'Lot 12, Jalan Mawar, Ipoh', status: 'active', projectType: 'Water tank' },
-  'demo-booster': { id: 'demo-booster', name: 'Kampung Air Booster', client: 'Sample Council', site: 'Jalan Bukit, Kampar', status: 'active', projectType: 'Booster' }
+  'demo-mawar': { id: 'demo-mawar', name: 'Taman Mawar Tank', client: 'Example Developer Sdn Bhd', site: 'Lot 12, Jalan Mawar, Ipoh', status: 'active', projectType: 'LAP' },
+  'demo-booster': { id: 'demo-booster', name: 'Kampung Air Booster', client: 'Sample Council', site: 'Jalan Bukit, Kampar', status: 'active', projectType: 'EO' },
+  'demo-stp': { id: 'demo-stp', name: 'Synthetic STP Plant', client: 'Sample Utility', site: 'Jalan Contoh, Ipoh', status: 'active', projectType: 'STP' },
+  'demo-others': { id: 'demo-others', name: 'Synthetic Other Job', client: 'Sample Client', site: 'Jalan Lain, Ipoh', status: 'active', projectType: 'Others' }
 };
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -224,10 +228,11 @@ let dbh, opening = null;
 function openDB() {
   if (opening) return opening;
   opening = new Promise((res, rej) => {
-    const r = indexedDB.open('iht-pump-test', 2);
+    const r = indexedDB.open('iht-pump-test', 3);
     r.onupgradeneeded = () => {
       const d = r.result;
       if (!d.objectStoreNames.contains('projects')) d.createObjectStore('projects', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('testProjects')) d.createObjectStore('testProjects', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('pumpSets')) d.createObjectStore('pumpSets', { keyPath: 'id' }).createIndex('projectId', 'projectId');
       if (!d.objectStoreNames.contains('records')) d.createObjectStore('records', { keyPath: 'id' }).createIndex('projectId', 'projectId');
       if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'id' });
@@ -255,13 +260,33 @@ const del = (s, id) => req(s, 'readwrite', o => o.delete(id));
 const all = s => req(s, 'readonly', o => o.getAll());
 const by = (s, ix, v) => req(s, 'readonly', o => o.index(ix).getAll(v));
 const isDirty = rec => !!rec && (!rec.syncedAt || (rec.updatedAt || 0) > rec.syncedAt || rec.deleted);
+const SYNC_STORES = ['testProjects', 'pumpSets', 'records'];
+const syncPath = store => store === 'testProjects' ? 'projects' : store;
+const isLapOrEo = p => p && (p.projectType === 'LAP' || p.projectType === 'EO');
+const isTestProject = p => !!(p && p.source === 'test');
+const getProject = async id => {
+  if (!id) return null;
+  const pm = await get('projects', id);
+  if (pm) return pm;
+  const t = await get('testProjects', id);
+  return t && !t.deleted ? t : null;
+};
+function projectBadge(p) {
+  if (isTestProject(p)) return 'Test only';
+  return (p && p.projectType) || '';
+}
+function newestTest(a, b) {
+  const d = String(b.date || '').localeCompare(String(a.date || ''));
+  if (d) return d;
+  return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+}
 
 /* ---------- Cloud: Firebase, or an in-memory stand-in for tests ---------- */
 let cloud, me = null, online = false, syncErr = '', pendingN = 0, failedN = 0, failedHint = '', syncT = null;
 let pushing = false, syncAgain = false, uploading = false, uploadAgain = false;
 const UPLOAD_TRIES = 3;
 function createMemoryCloud(seed, documents) {
-  const data = { 'pm/projects': clone(seed), 'pm/tests/pumpSets': {}, 'pm/tests/records': {}, 'pm/documents': clone(documents || {}) };
+  const data = { 'pm/projects': clone(seed), 'pm/tests/projects': {}, 'pm/tests/pumpSets': {}, 'pm/tests/records': {}, 'pm/documents': clone(documents || {}) };
   const children = [];
   const conns = [];
   const values = [];
@@ -456,8 +481,8 @@ async function startSync() {
   catch (e) { console.warn(e); }
   cloud.listenValue('pm/projects', allProjects => { replaceProjects(allProjects).then(remoteChanged).catch(e => console.warn(e)); });
   cloud.listenValue('pm/documents', allDocs => { replaceDocuments(allDocs).catch(e => console.warn(e)); });
-  ['pumpSets', 'records'].forEach(store => {
-    cloud.listenChildren('pm/tests/' + store, {
+  SYNC_STORES.forEach(store => {
+    cloud.listenChildren('pm/tests/' + syncPath(store), {
       added: (id, v) => mergeRemote(store, id, v),
       changed: (id, v) => mergeRemote(store, id, v),
       removed: id => mergeRemote(store, id, { deleted: true })
@@ -468,7 +493,7 @@ async function startSync() {
 }
 async function scanPending() {
   let n = 0, failed = 0, hint = '';
-  for (const s of ['pumpSets', 'records']) for (const o of await all(s)) if (isDirty(o)) n++;
+  for (const s of SYNC_STORES) for (const o of await all(s)) if (isDirty(o)) n++;
   for (const f of await all('files')) {
     if (!f || f.status === 'done') continue;
     if (f.status === 'failed') {
@@ -511,7 +536,7 @@ async function nextSyncWait() {
   let work = false;
   let soon = null;
   const now = Date.now();
-  for (const s of ['pumpSets', 'records']) {
+  for (const s of SYNC_STORES) {
     for (const o of await all(s)) if (isDirty(o)) work = true;
   }
   for (const f of await all('files')) {
@@ -539,14 +564,14 @@ async function pushRecords() {
       syncAgain = false;
       await flush();
       if (!me || !online) { await scanPending(); continue; }
-      for (const store of ['pumpSets', 'records']) {
+      for (const store of SYNC_STORES) {
         for (const obj of await all(store)) {
           if (!isDirty(obj)) continue;
           const sentAt = obj.updatedAt;
           const payload = clone(obj);
           delete payload.syncedAt;
           try {
-            await cloud.set('pm/tests/' + store + '/' + obj.id, payload);
+            await cloud.set('pm/tests/' + syncPath(store) + '/' + obj.id, payload);
             const now = await get(store, obj.id);
             if (!now) continue;
             if (now.deleted) { await del(store, obj.id); continue; }
@@ -782,16 +807,88 @@ async function signOut() {
   if (pendingN) return toast(pendingN + ' change' + (pendingN === 1 ? ' has' : 's have') + ' not synced yet. Connect to signal first.');
   if (!confirm('Sign out of this phone? Drafts saved here will be removed from the phone. Synced tests stay in the cloud.')) return;
   started = false;
-  await Promise.all(['projects', 'pumpSets', 'records', 'files', 'documents'].map(s => req(s, 'readwrite', o => o.clear())));
+  await Promise.all(['projects', 'testProjects', 'pumpSets', 'records', 'files', 'documents'].map(s => req(s, 'readwrite', o => o.clear())));
   localStorage.removeItem('pt-me-' + me.uid);
   me = null;
   await cloud.signOut();
 }
 
 /* ---------- Home ---------- */
+async function listedProjects() {
+  const pm = (await all('projects')).filter(p => p && p.name && isLapOrEo(p));
+  const extra = live(await all('testProjects')).filter(p => p && p.name);
+  return pm.concat(extra).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+}
+function typeBadgeHtml(p) {
+  const label = projectBadge(p);
+  if (!label) return '';
+  return ' <span class="pill type' + (isTestProject(p) ? ' test' : '') + '" data-testid="type-badge">' + esc(label) + '</span>';
+}
+function projectFormHtml(p, title) {
+  const type = (p && p.projectType) || 'LAP';
+  const pick = t => '<button type="button" data-ptype="' + t + '" aria-pressed="' + (type === t) + '">' + t + '</button>';
+  return '<h3>' + esc(title) + '</h3>' +
+    '<div class="grid">' +
+    '<div class="f full"><label for="np-name">Project name</label><input class="in" id="np-name" data-testid="np-name" value="' + esc((p && p.name) || '') + '" autocomplete="off"></div>' +
+    '<div class="f full"><label for="np-client">Client</label><input class="in" id="np-client" data-testid="np-client" value="' + esc((p && p.client) || '') + '" autocomplete="off"></div>' +
+    '<div class="f full"><label for="np-site">Site</label><input class="in" id="np-site" data-testid="np-site" value="' + esc((p && p.site) || '') + '" autocomplete="off"></div>' +
+    '<div class="f full"><label>Type</label><div class="seg" data-testid="np-type">' + pick('LAP') + pick('EO') + pick('Other') + '</div></div>' +
+    '</div>' +
+    '<p class="err" id="np-err"></p>' +
+    '<button class="btn primary" type="button" id="np-save" data-testid="np-save">Save</button>' +
+    '<button class="btn ghost" type="button" id="np-cancel">Cancel</button>';
+}
+function wireProjectForm(o, onSave) {
+  let type = ($('.seg [aria-pressed=true]', o) && $('.seg [aria-pressed=true]', o).dataset.ptype) || 'LAP';
+  o.querySelectorAll('[data-ptype]').forEach(b => b.onclick = () => {
+    type = b.dataset.ptype;
+    o.querySelectorAll('[data-ptype]').forEach(x => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+  });
+  $('#np-cancel', o).onclick = () => o.remove();
+  $('#np-save', o).onclick = async () => {
+    const name = $('#np-name', o).value.trim();
+    if (!name) { $('#np-err', o).textContent = 'Enter a project name'; return; }
+    await onSave({
+      name: name,
+      client: $('#np-client', o).value.trim(),
+      site: $('#np-site', o).value.trim(),
+      projectType: type
+    });
+    o.remove();
+  };
+}
+function openNewProject() {
+  const o = sheet(projectFormHtml(null, 'New project'));
+  wireProjectForm(o, async fields => {
+    const now = Date.now();
+    const rec = {
+      id: uid(), name: fields.name, client: fields.client, site: fields.site,
+      projectType: fields.projectType, source: 'test',
+      createdAt: now, createdBy: me.uid, updatedAt: now
+    };
+    await put('testProjects', rec);
+    scheduleSync();
+    go('#/p/' + rec.id);
+  });
+}
+function openEditProject(p) {
+  const o = sheet(projectFormHtml(p, 'Edit project'));
+  wireProjectForm(o, async fields => {
+    p.name = fields.name;
+    p.client = fields.client;
+    p.site = fields.site;
+    p.projectType = fields.projectType;
+    p.source = 'test';
+    p.updatedAt = Date.now();
+    p.updatedBy = me && me.email;
+    await put('testProjects', p);
+    scheduleSync();
+    route();
+  });
+}
+
 async function renderHome(my) {
-  const projects = (await all('projects')).filter(p => p && p.name);
-  projects.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const projects = await listedProjects();
   const counts = {};
   for (const r of live(await all('records'))) counts[r.projectId] = (counts[r.projectId] || 0) + 1;
   if (my !== routeToken) return;
@@ -800,19 +897,21 @@ async function renderHome(my) {
     '<div class="f" style="margin-bottom:12px"><label for="q">Find a project</label>' +
     '<input class="in" id="q" data-testid="project-search" type="search" placeholder="Name, client or site" autocomplete="off"></div>' +
     '<div id="plist"></div>' +
-    '<p class="note">Signed in as ' + esc(me.email) + '. Tests are saved on this phone first, then sync to Project Management when there is signal. Pick a project that already exists there.</p>' +
+    '<button class="btn" id="newProj" data-testid="new-project">+ New project</button>' +
+    '<p class="note" style="margin-top:12px">Signed in as ' + esc(me.email) + '. LAP and EO projects from Project Management, plus any project added here. Tests save on this phone first, then sync when there is signal.</p>' +
     '</main>';
   $('#so').onclick = signOut;
+  $('#newProj').onclick = openNewProject;
   const draw = () => {
     const q = $('#q').value.trim().toLowerCase();
     const rows = projects.filter(p => !q || ((p.name || '') + ' ' + (p.client || '') + ' ' + (p.site || '')).toLowerCase().includes(q));
     $('#plist').innerHTML = rows.length ? '<div class="list">' + rows.map(p =>
       '<div class="item"><button class="main" data-testid="project" data-project="' + esc(p.id) + '">' +
-      '<div class="t">' + esc(p.name) + '</div>' +
+      '<div class="t">' + esc(p.name) + typeBadgeHtml(p) + '</div>' +
       '<div class="s">' + esc([p.client, p.site].filter(Boolean).join(' · ') || 'No client or site') + '</div>' +
       '<span class="pill ok">' + (counts[p.id] || 0) + ' test' + ((counts[p.id] || 0) === 1 ? '' : 's') + '</span>' +
       '</button></div>').join('') + '</div>' :
-      '<div class="empty">' + (projects.length ? 'No project matches.' : 'No projects on this phone yet. Open the app once with signal so the Project Management list can download.') + '</div>';
+      '<div class="empty">' + (projects.length ? 'No project matches.' : 'No LAP or EO projects on this phone yet. Open the app once with signal so the Project Management list can download, or add a new project.') + '</div>';
     $('#plist').querySelectorAll('[data-project]').forEach(b => b.onclick = () => go('#/p/' + b.dataset.project));
   };
   $('#q').oninput = draw;
@@ -850,14 +949,19 @@ function splitUnit(value) {
 }
 
 async function renderProject(id, my) {
-  const p = await get('projects', id);
+  const p = await getProject(id);
   if (!p) { location.replace('#/'); return; }
   const sets = live(await by('pumpSets', 'projectId', id)).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0) || String(a.pumpNo).localeCompare(String(b.pumpNo), undefined, { numeric: true }));
-  const tests = live(await by('records', 'projectId', id)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const tests = live(await by('records', 'projectId', id)).sort(newestTest);
   if (my !== routeToken) return;
   cur = { project: p };
+  const testOnly = isTestProject(p);
+  const meta = [p.client, p.site, p.projectType].filter(Boolean).join(' · ') || (testOnly ? 'Added for testing' : 'From Project Management');
   app.innerHTML = head(p.name, true) + '<main>' +
-    '<div class="card"><h2>Project</h2><p class="note">' + esc([p.client, p.site, p.projectType].filter(Boolean).join(' · ') || 'From Project Management') + '</p></div>' +
+    '<div class="card"><h2>Project' + typeBadgeHtml(p) + '</h2><p class="note">' + esc(meta) + '</p>' +
+    (testOnly ? '<div class="rowbtns"><button class="btn ghost" id="editProj" data-testid="edit-project">Edit</button>' +
+      (tests.length ? '' : '<button class="btn danger" id="delProj" data-testid="delete-project">Delete</button>') + '</div>' : '') +
+    '</div>' +
     '<div class="grp">Pump sets</div>' +
     '<div class="list">' + (sets.map(s => '<div class="item"><button class="main" data-set="' + esc(s.id) + '"><div class="t">' + esc(setLabel(s)) + '</div><div class="s">' +
       esc([s.pump && s.pump.capacity && (s.pump.capacity + ' m3/h'), s.motor && s.motor.kW && (s.motor.kW + ' kW'), s.suctionDia && (s.suctionDia + '/' + (s.dischargeDia || '—') + ' mm')].filter(Boolean).join(' · ') || 'Details not filled in') +
@@ -870,7 +974,7 @@ async function renderProject(id, my) {
       const who = !set
         ? (r.type === 'earth' ? ((r.rows || []).length + ' points') : '')
         : (r.type === 'vib' ? ((r.pumps || []).length + ' pumps') : unitPhrase(set, r.pumpNo));
-      return '<div class="item"><button class="main" data-test="' + esc(r.id) + '"><div class="t">' + esc(TYPE_LABEL[r.type] || r.type) + '</div><div class="s">' +
+      return '<div class="item"><button class="main" data-testid="test-item" data-test="' + esc(r.id) + '" data-date="' + esc(r.date || '') + '"><div class="t">' + esc(TYPE_LABEL[r.type] || r.type) + '</div><div class="s">' +
         esc([dmy(r.date), who].filter(Boolean).join(' · ')) +
         '</div><span class="pill ' + st.c + '">' + st.t + '</span></button></div>';
     }).join('') || '<div class="empty">No tests yet.</div>') + '</div>' +
@@ -879,6 +983,19 @@ async function renderProject(id, my) {
     (syncErr ? '<p class="note" style="margin-top:12px">Cloud sync: ' + esc(syncErr) + '. Work stays on this phone. The pm/tests rules have to be deployed before the office can see it.</p>' : '') +
     '</main>';
   $('#bk').onclick = () => go('#/');
+  if (testOnly) {
+    $('#editProj').onclick = () => openEditProject(p);
+    const delBtn = $('#delProj');
+    if (delBtn) delBtn.onclick = async () => {
+      if (live(await by('records', 'projectId', id)).length) return toast('This project still has tests');
+      if (!confirm('Delete this project?')) return;
+      p.deleted = true;
+      p.updatedAt = Date.now();
+      await put('testProjects', p);
+      scheduleSync(0);
+      go('#/');
+    };
+  }
   $('#addSet').onclick = () => newSet(p);
   app.querySelectorAll('[data-set]').forEach(b => b.onclick = () => go('#/s/' + id + '/' + b.dataset.set));
   app.querySelectorAll('[data-test]').forEach(b => b.onclick = () => go('#/t/' + b.dataset.test));
@@ -952,7 +1069,7 @@ async function findUnitRecord(projectId, type, setId, pumpNo) {
   return recs[0] || null;
 }
 async function createUnitRecord(fromRec, setId, pumpNo) {
-  const project = await get('projects', fromRec.projectId);
+  const project = await getProject(fromRec.projectId);
   const rec = {
     id: uid(), projectId: fromRec.projectId, type: fromRec.type, date: today(),
     projectTitle: (project && project.name) || fromRec.projectTitle || '',
@@ -1028,7 +1145,7 @@ function bindKeys(obj, store) {
 }
 
 async function renderSet(projectId, setId, my) {
-  const project = await get('projects', projectId);
+  const project = await getProject(projectId);
   const s = await get('pumpSets', setId);
   if (!project || !s || s.deleted) { location.replace('#/p/' + projectId); return; }
   if (my !== routeToken) return;
@@ -1230,7 +1347,7 @@ function mountPads(rec) {
 }
 async function savePdf(rec) {
   await flush();
-  const project = await get('projects', rec.projectId);
+  const project = await getProject(rec.projectId);
   const sets = live(await by('pumpSets', 'projectId', rec.projectId));
   const doc = window.IHTPDF.build(rec, { project: project, pumpSets: sets, media: await mediaForPdf(rec), pointMedia: rec.type === 'perf' ? await pointMediaForPdf(rec) : [], manufacturerCurve: rec.type === 'perf' ? await manufacturerCurveImage(rec, sets) : null });
   const safe = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'test';
@@ -1391,7 +1508,7 @@ function refreshCalcs(rec, sets) {
 async function renderTest(id, my) {
   const rec = await get('records', id);
   if (!rec || rec.deleted) { location.replace('#/'); return; }
-  const project = await get('projects', rec.projectId);
+  const project = await getProject(rec.projectId);
   const sets = live(await by('pumpSets', 'projectId', rec.projectId));
   const fileMap = {};
   (await all('files')).forEach(f => { if (f && f.ownerId === rec.id) fileMap[f.id] = f; });
@@ -3101,7 +3218,7 @@ async function saveFlowsOnPerf(set) {
   recs.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   let rec = recs[0];
   if (!rec) {
-    const project = await get('projects', set.projectId);
+    const project = await getProject(set.projectId);
     rec = {
       id: uid(), projectId: set.projectId, type: 'perf', date: today(),
       projectTitle: project ? (project.name || '') : '',
@@ -3187,6 +3304,7 @@ async function boot() {
       stub(name, fn) { cloud.handlers[name] = fn; },
       calls() { return cloud.calls; },
       setDocuments: docs => replaceDocuments(docs || {}),
+      refreshProjects: () => replaceProjects(SEED_PROJECTS).then(remoteChanged),
       syncNow: () => pushAll(),
       holdUploads() { cloud.holdUploads(); },
       releaseUploads() { cloud.releaseUploads(); },
@@ -3196,6 +3314,7 @@ async function boot() {
       uploadStarts() { return Object.assign({}, cloud.uploadStarts); },
       snapshot: async () => ({
         projects: await all('projects'),
+        testProjects: await all('testProjects'),
         pumpSets: await all('pumpSets'),
         records: await all('records'),
         files: (await all('files')).map(f => ({
