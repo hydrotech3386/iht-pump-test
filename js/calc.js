@@ -206,6 +206,29 @@
     };
   }
 
+  const EARTH_MSB_DB_LIMIT = 5;
+  const EARTH_OTHER_LIMIT = 10;
+
+  /* MSB or DB as a whole word or prefix token. Letters after the token
+     (Dbox, MSBoard) do not match. Digits and punctuation may follow (MSB1, DB-2). */
+  function earthBoardLocation(location) {
+    return /(^|[^A-Za-z])(MSB|DB)(?![A-Za-z])/i.test(String(location || ''));
+  }
+
+  function earthOhmLimit(location) {
+    return earthBoardLocation(location) ? EARTH_MSB_DB_LIMIT : EARTH_OTHER_LIMIT;
+  }
+
+  function earthOhmLimitText(location) {
+    return '≤ ' + earthOhmLimit(location);
+  }
+
+  function overEarthOhm(location, ohm) {
+    const n = num(ohm);
+    if (n === null) return false;
+    return n > earthOhmLimit(location);
+  }
+
   function earthingTable(rec) {
     rec = rec || {};
     const rows = rec.rows || [];
@@ -220,12 +243,16 @@
       rows: rows.map(function (row, i) {
         row = row || {};
         const n = num(row.ohm);
+        const over = overEarthOhm(row.location, row.ohm);
         return {
           n: i + 1,
           location: shownText(row.location),
           position: shownText(row.position),
           ohm: shownText(row.ohm),
-          peak: n !== null && bestN !== null && n === bestN
+          peak: n !== null && bestN !== null && n === bestN,
+          limit: earthOhmLimit(row.location),
+          limitText: earthOhmLimitText(row.location),
+          over: over
         };
       })
     };
@@ -1164,6 +1191,12 @@
     alignLargest: alignLargest,
     alignmentTable: alignmentTable,
     earthingTable: earthingTable,
+    EARTH_MSB_DB_LIMIT: EARTH_MSB_DB_LIMIT,
+    EARTH_OTHER_LIMIT: EARTH_OTHER_LIMIT,
+    earthBoardLocation: earthBoardLocation,
+    earthOhmLimit: earthOhmLimit,
+    earthOhmLimitText: earthOhmLimitText,
+    overEarthOhm: overEarthOhm,
     DEFAULT_FLOW_PERCENTS: DEFAULT_FLOW_PERCENTS,
     VIDEO_MAX_BYTES: VIDEO_MAX_BYTES,
     VIDEO_MAX_SECONDS: VIDEO_MAX_SECONDS,

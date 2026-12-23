@@ -107,6 +107,18 @@ test('earth site plans, pins, offline reload, row delete, and PDF pages', async 
   });
 
   await openEarth(page);
+  const order = await page.evaluate(() => {
+    const plans = document.querySelector('[data-testid="earth-plans"]');
+    const results = document.querySelector('[data-testid="live-results"]');
+    const row = document.querySelector('[data-testid="earth-row"]');
+    const following = Node.DOCUMENT_POSITION_FOLLOWING;
+    return {
+      plansBeforeResults: !!(plans && results && (plans.compareDocumentPosition(results) & following)),
+      resultsBeforeRow: !!(results && row && (results.compareDocumentPosition(row) & following))
+    };
+  });
+  expect(order.plansBeforeResults).toBe(true);
+  expect(order.resultsBeforeRow).toBe(true);
   await page.locator('[data-ri="0"][data-rf="location"]').fill('Pump house');
   await page.locator('[data-ri="0"][data-rf="position"]').fill('Point 2');
   await page.locator('[data-ri="0"][data-rf="ohm"]').fill('1.2');
@@ -117,6 +129,8 @@ test('earth site plans, pins, offline reload, row delete, and PDF pages', async 
 
   await expect(page.getByTestId('earth-unmarked-0')).toHaveText('not marked');
   await addPlan(page, PLAN1, 'Site plan 1');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await shot(page, 'phone-earth-plans-above-results.png');
   await addPlan(page, PLAN2, 'Site plan 2');
   await expect(page.getByTestId('earth-drawing')).toHaveCount(2);
   await expect(page.getByTestId('earth-pin-0')).toBeVisible();

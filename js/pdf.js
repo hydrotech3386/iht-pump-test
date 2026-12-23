@@ -84,11 +84,22 @@ function ensure(doc, y, need) {
     else doc.setTextColor(opt.color == null ? 20 : opt.color);
     doc.setFont('helvetica', opt.bold ? 'bold' : 'normal');
     doc.setFontSize(opt.size || 6.5);
-    const lines = doc.splitTextToSize(txt(text), Math.max(1, w - 1.2));
+    const raw = txt(text);
+    const lines = doc.splitTextToSize(raw.replace(/≤/g, '<'), Math.max(1, w - 1.2));
     const lh = (opt.size || 6.5) * 0.38;
     const block = lines.length * lh;
     const ty = y + Math.max(2.4, (h - block) / 2 + lh);
-    doc.text(lines, x + 0.6, ty);
+    if (raw.indexOf('≤') >= 0 && lines.length === 1) {
+      const label = raw.replace('≤', '<');
+      doc.text(label, x + 0.6, ty);
+      const cw = doc.getTextWidth('<');
+      if (Array.isArray(opt.color)) doc.setDrawColor(opt.color[0], opt.color[1], opt.color[2]);
+      else doc.setDrawColor(opt.color == null ? 20 : opt.color);
+      doc.setLineWidth(0.25);
+      doc.line(x + 0.6, ty + 0.55, x + 0.6 + cw, ty + 0.55);
+    } else {
+      doc.text(lines, x + 0.6, ty);
+    }
   }
 
   function labelValue(doc, x, y, label, value, labelW, totalW) {
@@ -514,8 +525,10 @@ function ensure(doc, y, need) {
     doc.text(':  ' + txt(rec.consultant), 42, 29);
     doc.text(':  ' + dmy(rec.date), 155, 24);
 
-    const cols = [14, 70, 40, 50];
-    const heads = ['Item', 'Location', 'Position', 'Reading (ohm)'];
+    const C = calc();
+    const cols = [12, 52, 32, 42, 36];
+    const heads = ['Item', 'Location', 'Position', 'Reading (ohm)', 'Limit'];
+    const red = [190, 40, 55];
     function headRow(y) {
       let x = 14;
       heads.forEach(function (h, i) {
@@ -536,10 +549,12 @@ function ensure(doc, y, need) {
         doc.text('EARTHING TEST REPORT (continued)', 70, 14);
         y = headRow(20);
       }
-      const vals = [String(i + 1), txt(row.location), txt(row.position), txt(row.ohm)];
+      const over = C.overEarthOhm(row.location, row.ohm);
+      const reading = txt(row.ohm) + (over ? '  Over limit' : '');
+      const vals = [String(i + 1), txt(row.location), txt(row.position), reading, C.earthOhmLimitText(row.location)];
       let x = 14;
       vals.forEach(function (v, c) {
-        box(doc, x, y, cols[c], 6.4, v, { size: 8 });
+        box(doc, x, y, cols[c], 6.4, v, { size: 8, color: over && (c === 3 || c === 4) ? red : 20 });
         x += cols[c];
       });
       y += 6.4;
@@ -956,9 +971,10 @@ function ensure(doc, y, need) {
       });
     } else if (rec.type === 'earth') {
       const table = C.earthingTable(rec);
-      const cols = [14, 70, 40, 40];
+      const red = [190, 40, 55];
+      const cols = [12, 50, 32, 42, 38];
       let x = margin;
-      ['No.', 'Location', 'Position', 'Ohm'].forEach(function (h, i) {
+      ['No.', 'Location', 'Position', 'Ohm', 'Limit'].forEach(function (h, i) {
         liveBox(doc, x, y, cols[i], 7, h, { fill: [220, 226, 234], bold: true, size: 7 });
         x += cols[i];
       });
@@ -966,10 +982,19 @@ function ensure(doc, y, need) {
       table.rows.forEach(function (row) {
         ensureY(8);
         x = margin;
+        const ohmText = row.ohm + (row.over ? ' Over limit' : '');
         liveBox(doc, x, y, cols[0], 6.4, String(row.n), { size: 7 });
         liveBox(doc, x + cols[0], y, cols[1], 6.4, row.location, { size: 7 });
         liveBox(doc, x + cols[0] + cols[1], y, cols[2], 6.4, row.position, { size: 7 });
-        liveBox(doc, x + cols[0] + cols[1] + cols[2], y, cols[3], 6.4, row.ohm, { size: 7, color: row.peak ? amber : 20, fill: row.peak ? [255, 236, 210] : null });
+        liveBox(doc, x + cols[0] + cols[1] + cols[2], y, cols[3], 6.4, ohmText, {
+          size: 7,
+          color: row.over ? red : (row.peak ? amber : 20),
+          fill: row.over ? [255, 228, 230] : (row.peak ? [255, 236, 210] : null)
+        });
+        liveBox(doc, x + cols[0] + cols[1] + cols[2] + cols[3], y, cols[4], 6.4, row.limitText, {
+          size: 7,
+          color: row.over ? red : 20
+        });
         y += 6.4;
       });
       if (table.highest != null) {
