@@ -140,6 +140,15 @@ table.perf tr.duty td{background:#3a2a3c}
 table.perf tr.duty td:first-child{box-shadow:inset 3px 0 0 var(--red),1px 0 0 var(--line)}
 table.perf td.hint{color:var(--warn);font-weight:700;font-size:11px}
 table.perf td.neg{color:#e0a15a}
+table.perf th.left,table.perf td.left,table.live th.left,table.live td.left{text-align:left}
+table.perf td.hot,table.perf td.peak,table.live td.hot,table.live td.peak{color:var(--warn);font-weight:700}
+table.perf td.peak,table.live td.peak{background:rgba(255,180,84,.14)}
+table.live{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;font-size:13px}
+table.live th,table.live td{padding:6px 6px;white-space:nowrap;border-bottom:1px solid var(--line);text-align:right;background:var(--card);font-variant-numeric:tabular-nums}
+table.live th{font-size:10px;color:var(--muted);font-weight:700}
+table.live th:first-child,table.live td:first-child{position:sticky;left:0;z-index:1;text-align:left;box-shadow:1px 0 0 var(--line)}
+.livepump{font-size:13px;font-weight:700;margin:10px 0 0}
+.livenoise{font-size:13px;color:var(--muted);margin-top:6px}
 table.perf.key th,table.perf.key td{white-space:nowrap}
 table.perf td.edit{cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px;text-decoration-color:rgba(169,179,198,.7)}
 table.perf td.edit input{width:4.6em;min-width:3.4em;max-width:100%;padding:2px 4px;background:var(--field);border:1px solid var(--red);border-radius:6px;text-align:right;font-size:13px;outline:none}
@@ -1052,6 +1061,7 @@ function hasUnitData(rec) {
     }
   }
   if (rec.type === 'align') {
+    if ((rec.parallelMedia || []).length || (rec.angularMedia || []).length) return true;
     for (const axis of ['parallel', 'angular']) {
       const block = rec[axis] || {};
       for (const pt of Object.keys(block)) {
@@ -1125,7 +1135,7 @@ async function newRecord(project, type, vibCount) {
     rec.pumps = [];
     for (let i = 0; i < n; i++) rec.pumps.push(C.emptyVibPump(sets[i] ? sets[i].id : (sets[0] ? sets[0].id : '')));
   }
-  if (type === 'earth') rec.rows = [{ location: '', position: '', ohm: '' }, { location: '', position: '', ohm: '' }, { location: '', position: '', ohm: '' }];
+  if (type === 'earth') rec.rows = [emptyEarthRow(), emptyEarthRow(), emptyEarthRow()];
   await put('records', rec);
   scheduleSync();
   go('#/t/' + rec.id);
@@ -1349,7 +1359,7 @@ async function savePdf(rec) {
   await flush();
   const project = await getProject(rec.projectId);
   const sets = live(await by('pumpSets', 'projectId', rec.projectId));
-  const doc = window.IHTPDF.build(rec, { project: project, pumpSets: sets, media: await mediaForPdf(rec), pointMedia: rec.type === 'perf' ? await pointMediaForPdf(rec) : [], manufacturerCurve: rec.type === 'perf' ? await manufacturerCurveImage(rec, sets) : null });
+  const doc = window.IHTPDF.build(rec, { project: project, pumpSets: sets, media: await mediaForPdf(rec), pointMedia: await pointMediaForPdf(rec), manufacturerCurve: rec.type === 'perf' ? await manufacturerCurveImage(rec, sets) : null });
   const safe = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'test';
   const name = safe((TYPE_LABEL[rec.type] || 'Test') + ' - ' + (rec.projectTitle || (project && project.name) || 'project')) + '.pdf';
   const blob = doc.output('blob');
@@ -1504,6 +1514,67 @@ function refreshCalcs(rec, sets) {
   paintResults(rec, sets);
   schedulePerfCurve(rec, sets);
 }
+function liveCell(text, cls, testid) {
+  return '<td' + (cls ? ' class="' + cls + '"' : '') + (testid ? ' data-testid="' + testid + '"' : '') + '>' + esc(text) + '</td>';
+}
+function paintLive(rec) {
+  const host = $('#liveResults');
+  if (!host || !rec) return;
+  if (rec.type === 'vib') {
+    const pumps = C.vibrationTable(rec);
+    host.innerHTML = pumps.map((pump, pi) => {
+      const body = pump.rows.map((row, i) => '<tr data-testid="vib-row-' + pi + '-' + i + '">' +
+        liveCell(row.label, '', 'vib-' + pi + '-' + i + '-part') +
+        liveCell(row.x, '', 'vib-' + pi + '-' + i + '-x') +
+        liveCell(row.y, '', 'vib-' + pi + '-' + i + '-y') +
+        liveCell(row.z, '', 'vib-' + pi + '-' + i + '-z') +
+        liveCell(row.max, '', 'vib-' + pi + '-' + i + '-max') +
+        liveCell(row.hasTemp ? row.temp : '', row.hot ? 'hot' : '', 'vib-' + pi + '-' + i + '-temp') +
+        '</tr>').join('');
+      return '<div class="livepump">Pump ' + pump.pump + '</div>' +
+        '<div class="hscroll"><table class="live" data-testid="vib-table-' + pi + '"><thead><tr>' +
+        '<th>Position</th><th>X</th><th>Y</th><th>Z</th><th>Max</th><th>Temp</th>' +
+        '</tr></thead><tbody>' + body + '</tbody></table></div>' +
+        '<p class="livenoise" data-testid="vib-noise-' + pi + '">Noise ' + (pump.noise ? esc(pump.noise) + ' dB' : '') + '</p>';
+    }).join('') || '<p class="note">No pumps on this form.</p>';
+    return;
+  }
+  if (rec.type === 'align') {
+    const table = C.alignmentTable(rec);
+    host.innerHTML = ['parallel', 'angular'].map(name => {
+      const block = table[name];
+      const note = block.largest
+        ? 'Largest offset ' + block.largest.text + ' mm at ' + block.largest.pt + ' ' + (block.largest.side === 'top' ? 'Top' : 'Side') + '.'
+        : '';
+      const body = block.rows.map(row => '<tr>' +
+        liveCell(row.pt) +
+        liveCell(row.top, row.topPeak ? 'peak' : '', name + '-' + row.pt + '-top') +
+        liveCell(row.side, row.sidePeak ? 'peak' : '', name + '-' + row.pt + '-side') +
+        '</tr>').join('');
+      return '<div class="livepump">' + esc(block.title) + '</div>' +
+        '<div class="hscroll"><table class="live" data-testid="align-table-' + name + '"><thead><tr><th>Point</th><th>Top</th><th>Side</th></tr></thead><tbody>' +
+        body + '</tbody></table></div>' +
+        (note ? '<p class="note" data-testid="align-largest-' + name + '" style="margin-top:6px">' + esc(note) + '</p>' : '');
+    }).join('');
+    return;
+  }
+  if (rec.type === 'earth') {
+    const table = C.earthingTable(rec);
+    const body = table.rows.map((row, i) => '<tr data-testid="earth-row-' + i + '">' +
+      liveCell(String(row.n)) +
+      liveCell(row.location, 'left', 'earth-' + i + '-location') +
+      liveCell(row.position, 'left', 'earth-' + i + '-position') +
+      liveCell(row.ohm, row.peak ? 'peak' : '', 'earth-' + i + '-ohm') +
+      '</tr>').join('');
+    host.innerHTML = '<div class="hscroll"><table class="live" data-testid="earth-table"><thead><tr>' +
+      '<th>No.</th><th class="left">Location</th><th class="left">Position</th><th>Ohm</th></tr></thead><tbody>' +
+      (body || '<tr><td colspan="4">No points yet.</td></tr>') + '</tbody></table></div>' +
+      (table.highest != null ? '<p class="note" data-testid="earth-highest" style="margin-top:6px">Highest reading ' + esc(String(table.highest)) + ' ohm.</p>' : '');
+  }
+}
+function refreshLive(rec) {
+  paintLive(rec);
+}
 
 async function renderTest(id, my) {
   const rec = await get('records', id);
@@ -1514,6 +1585,10 @@ async function renderTest(id, my) {
   (await all('files')).forEach(f => { if (f && f.ownerId === rec.id) fileMap[f.id] = f; });
   if (my !== routeToken) return;
   rec.signatures = rec.signatures || { contractor: {}, witness: {}, lap: {} };
+  if (rec.type === 'earth' && ensureEarthRows(rec)) {
+    rec.updatedAt = Date.now();
+    await put('records', rec);
+  }
   cur = { record: rec };
   let body = '';
   if (rec.type === 'perf') body = perfBody(rec, sets);
@@ -1537,7 +1612,7 @@ async function renderTest(id, my) {
   if (rec.type === 'perf') {
     refreshCalcs(rec, sets);
     paintPerfCurve(rec, sets);
-  }
+  } else refreshLive(rec);
   $('#pdf').onclick = () => savePdf(rec).catch(e => toast(e.message));
   $('#delRec').onclick = async () => {
     if (!confirm('Delete this test?')) return;
@@ -1556,7 +1631,7 @@ async function renderTest(id, my) {
 
 function perfBody(rec, sets) {
   const set = sets.find(s => s.id === rec.pumpSetId);
-  const cards = (rec.points || []).map((pt, i) => '<div class="card" data-testid="point-card"><h2>Test ' + (i + 1) + pointMediaBar(pt, i) + '</h2><div class="grid">' +
+  const cards = (rec.points || []).map((pt, i) => '<div class="card" data-testid="point-card"><h2>Test ' + (i + 1) + pointMediaBar(String(i), pt && pt.media, 'test ' + (i + 1)) + '</h2><div class="grid">' +
     inputPI(i, 'flowMin', 'Flow min (m3/h)', pt.flowMin) + inputPI(i, 'flowMax', 'Flow max (m3/h)', pt.flowMax) +
     inputPI(i, 'flowAvg', 'Flow average (m3/h)', pt.flowAvg, rec) + inputPI(i, 'p1', 'Suction P1 (m)', pt.p1) +
     inputPI(i, 'p2', 'Discharge P2 (m)', pt.p2) + inputPI(i, 'dh', 'H2 − H1 (m)', pt.dh) +
@@ -1584,7 +1659,7 @@ function inputPI(i, key, label, value, rec) {
     (i === 0 && key === 'flowAvg' ? ' data-testid="flow-avg"' : '') + '>' + note + '</div>';
 }
 function alignBody(rec, sets) {
-  const axis = (name, title) => '<div class="card"><h2>' + title + '</h2>' +
+  const axis = (name, title) => '<div class="card"><h2>' + title + pointMediaBar(name, rec[name + 'Media'], title) + '</h2>' +
     '<p class="note" style="margin-bottom:8px">Tolerance permissible 0.25 mm. A reading past that is marked.</p>' +
     'ABCD'.split('').map(pt => {
       const cell = (rec[name] && rec[name][pt]) || { top: '', side: '' };
@@ -1597,6 +1672,7 @@ function alignBody(rec, sets) {
     '<div class="card"><h2>This pump</h2>' + unitChoices(sets, rec.pumpSetId, rec.pumpNo) +
     field('unitSerial', 'Serial no.', rec.serial || '', 'serial', { full: true }) +
     '</div>' +
+    '<div class="card" id="liveResultsCard" data-testid="live-results"><h2>Results</h2><div id="liveResults"></div></div>' +
     axis('parallel', 'Parallel alignment') + axis('angular', 'Angular alignment') +
     '<div class="card"><h2>Procedure</h2><p class="note">Parallel: dial gauge arrangement as in the sketch, rotate the coupling 360° and record A, B, C and D. Angular: insert the pin and bush, bring the pump and motor together, and record the same four points. Each point has a Top reading and a Side reading.</p></div>';
 }
@@ -1605,7 +1681,7 @@ function vibBody(rec, sets) {
   const blocks = rec.pumps.map((pump, pi) => {
     const parts = C.VIB_PARTS.map((part, i) => {
       const cell = (pump.parts && pump.parts[i]) || { x: '', y: '', z: '', temp: '' };
-      return '<div class="card" style="background:var(--raise)"><h2>' + (i + 1) + '. ' + part.label + '</h2><div class="grid">' +
+      return '<div class="card" style="background:var(--raise)"><h2>' + (i + 1) + '. ' + part.label + pointMediaBar('v:' + pi + ':' + part.key, cell.media, 'pump ' + (pi + 1) + ' ' + part.label) + '</h2><div class="grid">' +
         vibIn(pi, i, 'x', 'X (mm/s)', cell.x) + vibIn(pi, i, 'y', 'Y (mm/s)', cell.y) + vibIn(pi, i, 'z', 'Z (mm/s)', cell.z) +
         (part.temp ? '<div class="f"><label>Bearing temp (°C) below 70</label><input class="in' + (C.overTemp(cell.temp) ? ' bad' : '') + '" data-pump="' + pi + '" data-part="' + i + '" data-axis="temp" value="' + esc(cell.temp) + '" inputmode="decimal"></div>' : '<div class="f"><label>Bearing temp</label><div class="in" style="display:flex;align-items:center">—</div></div>') +
         '</div></div>';
@@ -1617,7 +1693,8 @@ function vibBody(rec, sets) {
   return commonHead(rec) +
     '<div class="card"><h2>Pumps on this form</h2><div class="seg"><button type="button" data-count="2" aria-pressed="' + (rec.pumps.length !== 3) + '">2 pumps</button>' +
     '<button type="button" data-count="3" aria-pressed="' + (rec.pumps.length === 3) + '">3 pumps</button></div>' +
-    '<p class="note" style="margin-top:8px">Base plate and motor body have no bearing temperature. Noise is once per pump. Only the 70 °C bearing limit is marked.</p></div>' + blocks;
+    '<p class="note" style="margin-top:8px">Base plate and motor body have no bearing temperature. Noise is once per pump. Only the 70 °C bearing limit is marked.</p></div>' +
+    '<div class="card" id="liveResultsCard" data-testid="live-results"><h2>Results</h2><div id="liveResults"></div></div>' + blocks;
 }
 function vibIn(pi, i, axis, label, value) {
   return '<div class="f"><label>' + label + '</label><input class="in" data-pump="' + pi + '" data-part="' + i + '" data-axis="' + axis + '" value="' + esc(value) + '" autocomplete="off"></div>';
@@ -1628,13 +1705,28 @@ const STANDARD_EARTH = [
   ['Suction tank', 'Point 4'], ['Suction tank', 'Point 5'], ['Suction tank', 'Point 6'], ['Suction tank', 'Point 7'],
   ['Elevated tank', 'Point 8'], ['Elevated tank', 'Point 9'], ['Elevated tank', 'Point 10'], ['Elevated tank', 'Point 11']
 ];
+function emptyEarthRow() {
+  return { id: uid(), location: '', position: '', ohm: '', media: [] };
+}
+function ensureEarthRows(rec) {
+  if (!rec || rec.type !== 'earth') return false;
+  let changed = false;
+  rec.rows = rec.rows || [];
+  rec.rows.forEach((row, i) => {
+    if (!row) { rec.rows[i] = emptyEarthRow(); changed = true; return; }
+    if (!row.id) { row.id = uid(); changed = true; }
+  });
+  return changed;
+}
 function earthBody(rec) {
-  const rows = (rec.rows || []).map((row, i) => '<div class="card"><h2>Point ' + (i + 1) + '</h2><div class="grid">' +
+  const rows = (rec.rows || []).map((row, i) => '<div class="card"><h2>Point ' + (i + 1) + pointMediaBar('e:' + row.id, row.media, 'point ' + (i + 1)) + '</h2><div class="grid">' +
     '<div class="f full"><label>Location</label><input class="in" data-ri="' + i + '" data-rf="location" value="' + esc(row.location) + '" autocomplete="off"></div>' +
     '<div class="f"><label>Position</label><input class="in" data-ri="' + i + '" data-rf="position" value="' + esc(row.position) + '" autocomplete="off"></div>' +
     '<div class="f"><label>Reading (ohm)</label><input class="in" data-ri="' + i + '" data-rf="ohm" value="' + esc(row.ohm) + '" autocomplete="off"></div>' +
     '</div><button class="btn ghost" data-del-row="' + i + '" type="button" style="margin-top:8px">Remove</button></div>').join('');
-  return commonHead(rec) + rows +
+  return commonHead(rec) +
+    '<div class="card" id="liveResultsCard" data-testid="live-results"><h2>Results</h2><div id="liveResults"></div></div>' +
+    rows +
     '<div class="rowbtns"><button class="btn" id="addRow" type="button">+ Row</button><button class="btn ghost" id="stdRows" type="button">Standard tank list</button></div>' +
     '<p class="note" style="margin:8px 0 12px">Readings can be a number or N/A. There is no ohm limit on this form.</p>';
 }
@@ -1705,8 +1797,8 @@ function wireTest(rec, sets) {
     await flush();
     await route(true);
   };
-  app.querySelectorAll('[data-point-cam]').forEach(b => b.onclick = () => openPointCapture(rec, +b.dataset.pointCam));
-  app.querySelectorAll('[data-point-media]').forEach(b => b.onclick = () => openPointMedia(rec, +b.dataset.pointMedia));
+  app.querySelectorAll('[data-point-cam]').forEach(b => b.onclick = () => openPointCapture(rec, b.dataset.pointCam));
+  app.querySelectorAll('[data-point-media]').forEach(b => b.onclick = () => openPointMedia(rec, b.dataset.pointMedia));
   app.querySelectorAll('[data-pi]').forEach(el => el.oninput = () => {
     rec.points[+el.dataset.pi][el.dataset.pk] = el.value;
     queueSave('records', rec);
@@ -1716,6 +1808,7 @@ function wireTest(rec, sets) {
     rec[el.dataset.axis][el.dataset.pt][el.dataset.side] = el.value;
     el.classList.toggle('bad', C.overAlign(el.value));
     queueSave('records', rec);
+    refreshLive(rec);
   });
   app.querySelectorAll('[data-pump-set]').forEach(el => el.onclick = () => {
     const u = splitUnit(el.dataset.unit);
@@ -1732,19 +1825,23 @@ function wireTest(rec, sets) {
   app.querySelectorAll('[data-noise]').forEach(el => el.oninput = () => {
     rec.pumps[+el.dataset.noise].noise = el.value;
     queueSave('records', rec);
+    refreshLive(rec);
   });
   app.querySelectorAll('[data-part]').forEach(el => el.oninput = () => {
     const part = rec.pumps[+el.dataset.pump].parts[+el.dataset.part];
     part[el.dataset.axis] = el.value;
     if (el.dataset.axis === 'temp') el.classList.toggle('bad', C.overTemp(el.value));
     queueSave('records', rec);
+    refreshLive(rec);
   });
   app.querySelectorAll('[data-count]').forEach(b => b.onclick = async () => {
     const n = +b.dataset.count;
     if (rec.pumps.length === n) return;
     while (rec.pumps.length < n) rec.pumps.push(C.emptyVibPump(sets[rec.pumps.length] ? sets[rec.pumps.length].id : (sets[0] ? sets[0].id : '')));
+    const removed = rec.pumps.slice(n);
     rec.pumps = rec.pumps.slice(0, n);
     rec.pumpCount = n;
+    for (const pump of removed) await dropHolderMedia(rec, pumpMediaLists(pump));
     queueSave('records', rec);
     await flush();
     route(true);
@@ -1752,16 +1849,19 @@ function wireTest(rec, sets) {
   app.querySelectorAll('[data-ri]').forEach(el => el.oninput = () => {
     rec.rows[+el.dataset.ri][el.dataset.rf] = el.value;
     queueSave('records', rec);
+    refreshLive(rec);
   });
   app.querySelectorAll('[data-del-row]').forEach(b => b.onclick = async () => {
+    const row = rec.rows[+b.dataset.delRow];
     rec.rows.splice(+b.dataset.delRow, 1);
+    await dropHolderMedia(rec, [row && row.media]);
     queueSave('records', rec);
     await flush();
     route(true);
   });
   const add = $('#addRow');
   if (add) add.onclick = async () => {
-    rec.rows.push({ location: '', position: '', ohm: '' });
+    rec.rows.push(emptyEarthRow());
     queueSave('records', rec);
     await flush();
     route(true);
@@ -1769,7 +1869,8 @@ function wireTest(rec, sets) {
   const std = $('#stdRows');
   if (std) std.onclick = async () => {
     if (rec.rows.some(r => r.location || r.ohm) && !confirm('Replace the list with the standard tank points?')) return;
-    rec.rows = STANDARD_EARTH.map(([location, position]) => ({ location: location, position: position, ohm: '' }));
+    await dropHolderMedia(rec, (rec.rows || []).map(r => r && r.media));
+    rec.rows = STANDARD_EARTH.map(([location, position]) => ({ id: uid(), location: location, position: position, ohm: '', media: [] }));
     queueSave('records', rec);
     await flush();
     route(true);
@@ -2100,13 +2201,96 @@ function mediaRecord(file, prepared, path, caption) {
   return {
     id: file.id, path: path, type: prepared.type, caption: caption || '', size: prepared.blob.size,
     takenAt: file.lastModified || Date.now(), uploadedBy: (me && me.email) || '',
-    kind: prepared.isVideo ? 'video' : 'photo'
+    kind: prepared.isVideo ? 'video' : 'photo', name: file.name || ''
   };
+}
+function pointMediaLists(owner) {
+  const lists = [];
+  ((owner && owner.points) || []).forEach(pt => { if (pt) lists.push(pt); });
+  ((owner && owner.pumps) || []).forEach(pump => {
+    ((pump && pump.parts) || []).forEach(part => { if (part) lists.push(part); });
+  });
+  if (owner && (owner.type === 'align' || owner.parallelMedia || owner.angularMedia)) {
+    lists.push({ get media() { return owner.parallelMedia; }, set media(v) { owner.parallelMedia = v; } });
+    lists.push({ get media() { return owner.angularMedia; }, set media(v) { owner.angularMedia = v; } });
+  }
+  ((owner && owner.rows) || []).forEach(row => { if (row) lists.push(row); });
+  return lists;
+}
+function pumpMediaLists(pump) {
+  return ((pump && pump.parts) || []).map(part => part && part.media);
+}
+function mediaSlot(rec, key) {
+  key = String(key == null ? '' : key);
+  if (!rec) return null;
+  if (rec.type === 'perf') {
+    if (!/^\d+$/.test(key)) return null;
+    const i = +key;
+    const pt = rec.points && rec.points[i];
+    if (!pt) return null;
+    return {
+      key: key,
+      label: 'Test ' + (i + 1),
+      pdfN: pt.n || (i + 1),
+      pdfLabel: '',
+      media: function () { return Array.isArray(pt.media) ? pt.media : []; },
+      ensure: function () { pt.media = Array.isArray(pt.media) ? pt.media : []; return pt.media; }
+    };
+  }
+  if (rec.type === 'vib') {
+    const m = /^v:(\d+):([A-Za-z]+)$/.exec(key);
+    if (!m) return null;
+    const pi = +m[1];
+    const partKey = m[2];
+    const pump = rec.pumps && rec.pumps[pi];
+    const partIndex = C.VIB_PARTS.findIndex(p => p.key === partKey);
+    if (!pump || partIndex < 0) return null;
+    pump.parts = pump.parts || [];
+    if (!pump.parts[partIndex]) pump.parts[partIndex] = C.emptyPart();
+    const part = pump.parts[partIndex];
+    const label = C.VIB_PARTS[partIndex].label;
+    return {
+      key: key,
+      label: 'Pump ' + (pi + 1) + ' · ' + label,
+      pdfN: '',
+      pdfLabel: 'Pump ' + (pi + 1) + ' · ' + label,
+      media: function () { return Array.isArray(part.media) ? part.media : []; },
+      ensure: function () { part.media = Array.isArray(part.media) ? part.media : []; return part.media; }
+    };
+  }
+  if (rec.type === 'align' && (key === 'parallel' || key === 'angular')) {
+    const field = key + 'Media';
+    const label = key === 'parallel' ? 'Parallel alignment' : 'Angular alignment';
+    return {
+      key: key,
+      label: label,
+      pdfN: '',
+      pdfLabel: label,
+      media: function () { return Array.isArray(rec[field]) ? rec[field] : []; },
+      ensure: function () { rec[field] = Array.isArray(rec[field]) ? rec[field] : []; return rec[field]; }
+    };
+  }
+  if (rec.type === 'earth' && key.indexOf('e:') === 0) {
+    const id = key.slice(2);
+    const i = (rec.rows || []).findIndex(row => row && row.id === id);
+    if (i < 0) return null;
+    const row = rec.rows[i];
+    const bits = ['Point ' + (i + 1), row.location, row.position].filter(Boolean);
+    return {
+      key: key,
+      label: bits.join(' · '),
+      pdfN: '',
+      pdfLabel: bits.join(' · '),
+      media: function () { return Array.isArray(row.media) ? row.media : []; },
+      ensure: function () { row.media = Array.isArray(row.media) ? row.media : []; return row.media; }
+    };
+  }
+  return null;
 }
 function findMedia(owner, id) {
   if (owner && owner.media && owner.media[id]) return owner.media[id];
-  for (const pt of (owner && owner.points) || []) {
-    const hit = ((pt && pt.media) || []).find(m => m && m.id === id);
+  for (const holder of pointMediaLists(owner)) {
+    const hit = ((holder && holder.media) || []).find(m => m && m.id === id);
     if (hit) return hit;
   }
   return null;
@@ -2117,12 +2301,19 @@ function dropMediaRef(owner, id) {
     delete owner.media[id];
     return m;
   }
-  for (const pt of (owner && owner.points) || []) {
-    if (!pt || !Array.isArray(pt.media)) continue;
-    const i = pt.media.findIndex(m => m && m.id === id);
-    if (i >= 0) return pt.media.splice(i, 1)[0];
+  for (const holder of pointMediaLists(owner)) {
+    if (!holder || !Array.isArray(holder.media)) continue;
+    const i = holder.media.findIndex(m => m && m.id === id);
+    if (i >= 0) return holder.media.splice(i, 1)[0];
   }
   return null;
+}
+async function dropHolderMedia(rec, lists) {
+  for (const list of lists || []) {
+    for (const m of list || []) {
+      if (m && m.id) await forgetMediaFile('records', rec, m);
+    }
+  }
 }
 async function forgetMediaFile(store, owner, m) {
   if (!m || !m.id) return;
@@ -2170,14 +2361,13 @@ async function addOwnerFile(store, owner, file, caption) {
   scheduleSync(0);
   return owner;
 }
-async function addPointFile(rec, index, file) {
+async function addPointFile(rec, key, file) {
   const prepared = await prepareMediaFile(file);
-  const pt = rec.points && rec.points[index];
-  if (!pt) throw new Error('That test point is missing.');
+  const slot = mediaSlot(rec, key);
+  if (!slot) throw new Error('That point is missing.');
   const id = uid();
   const path = mediaPath(rec.projectId, rec.id, id + prepared.ext);
-  pt.media = Array.isArray(pt.media) ? pt.media : [];
-  pt.media.push(mediaRecord({ id: id, lastModified: file.lastModified }, prepared, path, ''));
+  slot.ensure().push(mediaRecord({ id: id, lastModified: file.lastModified, name: file.name }, prepared, path, ''));
   await put('files', {
     id: id, ownerStore: 'records', ownerId: rec.id, blob: prepared.blob, path: path, type: prepared.type,
     status: 'queued', progress: 0, caption: ''
@@ -2300,27 +2490,40 @@ async function mediaForPdf(rec) {
 }
 async function pointMediaForPdf(rec) {
   const groups = [];
-  const points = rec.points || [];
-  for (let i = 0; i < points.length; i++) {
-    const pt = points[i] || {};
-    const list = (pt.media || []).filter(Boolean).slice().sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0));
+  const keys = [];
+  if (rec.type === 'perf') (rec.points || []).forEach((_, i) => keys.push(String(i)));
+  if (rec.type === 'vib') (rec.pumps || []).forEach((_, pi) => C.VIB_PARTS.forEach(part => keys.push('v:' + pi + ':' + part.key)));
+  if (rec.type === 'align') keys.push('parallel', 'angular');
+  if (rec.type === 'earth') {
+    ensureEarthRows(rec);
+    (rec.rows || []).forEach(row => { if (row && row.id) keys.push('e:' + row.id); });
+  }
+  for (const key of keys) {
+    const slot = mediaSlot(rec, key);
+    if (!slot) continue;
+    const list = slot.media().filter(Boolean).slice().sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0));
     if (!list.length) continue;
     const items = [];
-    for (const m of list) items.push(await encodeMediaItem(m));
-    groups.push({ n: pt.n || (i + 1), items: items });
+    for (const m of list) {
+      const item = await encodeMediaItem(m);
+      item.name = m.name || m.caption || '';
+      items.push(item);
+    }
+    groups.push({ n: slot.pdfN, label: slot.pdfLabel, items: items });
   }
   return groups;
 }
-function pointMediaBar(pt, i) {
-  const n = ((pt && pt.media) || []).filter(Boolean).length;
+function pointMediaBar(key, media, label) {
+  const n = (media || []).filter(Boolean).length;
+  const id = String(key);
   return '<span class="ptmedia">' +
-    '<button type="button" class="ptcam" data-point-cam="' + i + '" data-testid="point-cam-' + i + '" aria-label="Add photo or video for test ' + (i + 1) + '">📷</button>' +
-    (n ? '<button type="button" class="ptbadge" data-point-media="' + i + '" data-testid="point-badge-' + i + '" aria-label="View media for test ' + (i + 1) + '">📷 ' + n + '</button>' : '') +
+    '<button type="button" class="ptcam" data-point-cam="' + esc(id) + '" data-testid="point-cam-' + esc(id) + '" aria-label="Add photo or video for ' + esc(label) + '">📷</button>' +
+    (n ? '<button type="button" class="ptbadge" data-point-media="' + esc(id) + '" data-testid="point-badge-' + esc(id) + '" aria-label="View media for ' + esc(label) + '">📷 ' + n + '</button>' : '') +
     '</span>';
 }
-function pointMediaList(rec, index, fileMap) {
-  const pt = rec.points && rec.points[index];
-  const items = ((pt && pt.media) || []).filter(Boolean);
+function pointMediaList(rec, key, fileMap) {
+  const slot = mediaSlot(rec, key);
+  const items = ((slot && slot.media()) || []).filter(Boolean);
   if (!items.length) return '<p class="note">No photos or videos on this point yet.</p>';
   return '<div class="ptfiles">' + items.map(m => {
     const f = fileMap[m.id];
@@ -2330,7 +2533,7 @@ function pointMediaList(rec, index, fileMap) {
     return '<div class="ptfile" data-testid="point-media-row">' +
       '<button type="button" data-view-media="' + esc(m.id) + '" data-testid="point-media-item" aria-label="View ' + esc(KIND_LABEL[m.kind] || 'media') + '">' + preview + '</button>' +
       '<div class="ptfilemeta">' +
-      '<div class="mcap">' + esc(m.caption || KIND_LABEL[m.kind] || 'Media') + '</div>' +
+      '<div class="mcap">' + esc(m.caption || m.name || KIND_LABEL[m.kind] || 'Media') + '</div>' +
       '<div class="mstat" data-file-status="' + esc(m.id) + '">' + esc(fileStatusText(f)) + '</div>' +
       (f && f.status === 'uploading' ? '<div class="mprog"><span style="width:' + (f.progress || 0) + '%"></span></div>' : '') +
       '<div class="rowbtns">' +
@@ -2339,8 +2542,10 @@ function pointMediaList(rec, index, fileMap) {
       '</div></div></div>';
   }).join('') + '</div>';
 }
-function openPointCapture(rec, index) {
-  const o = sheet('<h3>Test ' + (index + 1) + '</h3><p class="note" style="margin-bottom:8px">Photo or short video for this point.</p>' +
+function openPointCapture(rec, key) {
+  const slot = mediaSlot(rec, key);
+  const title = slot ? slot.label : 'Point';
+  const o = sheet('<h3>' + esc(title) + '</h3><p class="note" style="margin-bottom:8px">Photo or short video for this point.</p>' +
     '<div class="pick">' +
     '<label>Take photo<input type="file" accept="image/*" capture="environment" data-testid="point-photo"></label>' +
     '<label>Record video<input type="file" accept="video/*" capture="environment" data-testid="point-video"></label>' +
@@ -2355,7 +2560,7 @@ function openPointCapture(rec, index) {
       await flush();
       let failed = '';
       for (const file of files) {
-        try { await addPointFile(rec, index, file); }
+        try { await addPointFile(rec, key, file); }
         catch (e) { failed = e.message || 'Could not add that file'; }
       }
       await route(true);
@@ -2363,10 +2568,11 @@ function openPointCapture(rec, index) {
     };
   });
 }
-async function openPointMedia(rec, index) {
+async function openPointMedia(rec, key) {
+  const slot = mediaSlot(rec, key);
   const fileMap = {};
   (await all('files')).forEach(f => { if (f && f.ownerId === rec.id) fileMap[f.id] = f; });
-  const o = sheet('<div data-testid="point-media-sheet"><h3>Test ' + (index + 1) + '</h3>' + pointMediaList(rec, index, fileMap) +
+  const o = sheet('<div data-testid="point-media-sheet"><h3>' + esc(slot ? slot.label : 'Point') + '</h3>' + pointMediaList(rec, key, fileMap) +
     '<button class="btn" id="ptMedX" type="button" style="margin-top:12px">Close</button></div>');
   $('#ptMedX', o).onclick = () => o.remove();
   o.querySelectorAll('[data-view-media]').forEach(b => b.onclick = () => { o.remove(); viewMedia('records', rec, b.dataset.viewMedia); });
@@ -2374,7 +2580,7 @@ async function openPointMedia(rec, index) {
     await retryFile(b.dataset.retry);
     o.remove();
     const fresh = await get('records', rec.id);
-    await openPointMedia(fresh || rec, index);
+    await openPointMedia(fresh || rec, key);
   });
   o.querySelectorAll('[data-del-media]').forEach(b => b.onclick = async () => {
     o.remove();
