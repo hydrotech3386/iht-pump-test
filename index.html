@@ -172,6 +172,19 @@ details.fold[open]>summary{margin-bottom:8px}
 .mark-preview{display:block;width:100%;height:auto;background:#fff;border-radius:10px;margin:8px 0}
 #origCurve:empty,#perfOrigCurve:empty{display:none}
 #perfOrigCard>details.fold{margin-top:4px;border-top:0}
+.earthpin{flex:none;min-width:36px;min-height:36px;padding:0 8px;border:1px solid var(--line);border-radius:10px;background:var(--field);font-size:16px;line-height:1}
+.earthmiss{font-size:12px;color:var(--muted);margin-top:6px}
+.planlist{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.plandraw{display:grid;grid-template-columns:88px 1fr;gap:10px;align-items:start}
+.planthumb{position:relative;padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#000;aspect-ratio:1}
+.planthumb img{display:block;width:100%;height:100%;object-fit:cover}
+.planthumb .planpin{position:absolute;transform:translate(-50%,-50%);min-width:18px;height:18px;padding:0 3px;border-radius:99px;background:#e94560;color:#fff;font-size:9px;font-weight:700;line-height:18px;text-align:center;pointer-events:none}
+.planmeta .in{min-height:40px;padding:8px 10px}
+.planmeta .rowbtns{margin-top:6px}
+.planmeta .btn{min-height:40px}
+.earth-plan-overlay .earth-plan-hint{padding:0 14px 8px}
+.earth-plan-bar{grid-template-columns:1fr 1fr}
+.earth-plan-bar .btn.ghost{grid-column:auto}
 </style>
 </head>
 <body>
@@ -187,6 +200,7 @@ details.fold[open]>summary{margin-bottom:8px}
 <script src="js/calc.js"></script>
 <script src="js/pdf.js"></script>
 <script src="js/mark.js"></script>
+<script src="js/earth-plan.js"></script>
 <script src="js/xmas.js"></script>
 <script>
 'use strict';
@@ -1359,7 +1373,7 @@ async function savePdf(rec) {
   await flush();
   const project = await getProject(rec.projectId);
   const sets = live(await by('pumpSets', 'projectId', rec.projectId));
-  const doc = window.IHTPDF.build(rec, { project: project, pumpSets: sets, media: await mediaForPdf(rec), pointMedia: await pointMediaForPdf(rec), manufacturerCurve: rec.type === 'perf' ? await manufacturerCurveImage(rec, sets) : null });
+  const doc = window.IHTPDF.build(rec, { project: project, pumpSets: sets, media: await mediaForPdf(rec), pointMedia: await pointMediaForPdf(rec), manufacturerCurve: rec.type === 'perf' ? await manufacturerCurveImage(rec, sets) : null, earthDrawings: rec.type === 'earth' ? await earthDrawingsForPdf(rec) : [] });
   const safe = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'test';
   const name = safe((TYPE_LABEL[rec.type] || 'Test') + ' - ' + (rec.projectTitle || (project && project.name) || 'project')) + '.pdf';
   const blob = doc.output('blob');
@@ -1594,7 +1608,7 @@ async function renderTest(id, my) {
   if (rec.type === 'perf') body = perfBody(rec, sets);
   else if (rec.type === 'align') body = alignBody(rec, sets);
   else if (rec.type === 'vib') body = vibBody(rec, sets);
-  else body = earthBody(rec);
+  else body = earthBody(rec, fileMap);
   const keepCap = $('#mediaCap') ? $('#mediaCap').value : '';
   app.innerHTML = head(TYPE_LABEL[rec.type] || 'Test', true) + '<main>' +
     '<p class="note" style="margin-bottom:10px">' + esc(project ? project.name : '') + (project && project.client ? ' · ' + esc(project.client) : '') + '</p>' +
@@ -1718,17 +1732,67 @@ function ensureEarthRows(rec) {
   });
   return changed;
 }
-function earthBody(rec) {
-  const rows = (rec.rows || []).map((row, i) => '<div class="card"><h2>Point ' + (i + 1) + pointMediaBar('e:' + row.id, row.media, 'point ' + (i + 1)) + '</h2><div class="grid">' +
-    '<div class="f full"><label>Location</label><input class="in" data-ri="' + i + '" data-rf="location" value="' + esc(row.location) + '" autocomplete="off"></div>' +
-    '<div class="f"><label>Position</label><input class="in" data-ri="' + i + '" data-rf="position" value="' + esc(row.position) + '" autocomplete="off"></div>' +
-    '<div class="f"><label>Reading (ohm)</label><input class="in" data-ri="' + i + '" data-rf="ohm" value="' + esc(row.ohm) + '" autocomplete="off"></div>' +
-    '</div><button class="btn ghost" data-del-row="' + i + '" type="button" style="margin-top:8px">Remove</button></div>').join('');
+function earthDrawings(rec) {
+  return (rec && Array.isArray(rec.drawings) ? rec.drawings : []).filter(d => d && d.id);
+}
+function earthPin(row) {
+  const p = row && row.pin;
+  if (!p || !p.drawingId) return null;
+  const x = Number(p.x), y = Number(p.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return { drawingId: String(p.drawingId), x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
+}
+function earthPinLabel(i) { return 'E' + (i + 1); }
+function drawingPins(rec, drawingId) {
+  return (rec.rows || []).map((row, i) => {
+    const pin = earthPin(row);
+    if (!pin || pin.drawingId !== drawingId) return null;
+    return { n: i + 1, label: earthPinLabel(i), x: pin.x, y: pin.y };
+  }).filter(Boolean);
+}
+function earthBody(rec, fileMap) {
+  fileMap = fileMap || {};
+  const drawings = earthDrawings(rec);
+  const rows = (rec.rows || []).map((row, i) => {
+    const pin = earthPin(row);
+    const marked = pin && drawings.some(d => d.id === pin.drawingId);
+    return '<div class="card" data-testid="earth-row"><h2>Point ' + (i + 1) +
+      pointMediaBar('e:' + row.id, row.media, 'point ' + (i + 1)) +
+      '<button type="button" class="earthpin" data-earth-pin="' + i + '" data-testid="earth-pin-' + i + '" aria-label="Mark point ' + (i + 1) + ' on a site plan">📍</button></h2><div class="grid">' +
+      '<div class="f full"><label>Location</label><input class="in" data-ri="' + i + '" data-rf="location" value="' + esc(row.location) + '" autocomplete="off"></div>' +
+      '<div class="f"><label>Position</label><input class="in" data-ri="' + i + '" data-rf="position" value="' + esc(row.position) + '" autocomplete="off"></div>' +
+      '<div class="f"><label>Reading (ohm)</label><input class="in" data-ri="' + i + '" data-rf="ohm" value="' + esc(row.ohm) + '" autocomplete="off"></div>' +
+      '</div>' + (marked ? '' : '<p class="earthmiss" data-testid="earth-unmarked-' + i + '">not marked</p>') +
+      '<button class="btn ghost" data-del-row="' + i + '" type="button" style="margin-top:8px">Remove</button></div>';
+  }).join('');
+  const plans = drawings.map((d, i) => {
+    const f = fileMap[d.id];
+    const url = f && f.blob ? blobUrl(d.id, f.blob) : '';
+    const pins = drawingPins(rec, d.id);
+    const marks = pins.map(p => '<span class="planpin" style="left:' + (p.x * 100) + '%;top:' + (p.y * 100) + '%">' + esc(p.label) + '</span>').join('');
+    const preview = url
+      ? '<img src="' + esc(url) + '" alt="">' + marks
+      : '<div class="note" style="height:72px;display:flex;align-items:center;justify-content:center">Drawing</div>';
+    const canRetry = f && (f.status === 'error' || f.status === 'failed');
+    return '<div class="plandraw" data-testid="earth-drawing">' +
+      '<button type="button" class="planthumb" data-view-drawing="' + esc(d.id) + '" data-testid="earth-drawing-thumb" aria-label="View ' + esc(d.caption || 'site plan') + '">' + preview + '</button>' +
+      '<div class="planmeta">' +
+      '<input class="in" data-drawing-cap="' + esc(d.id) + '" data-testid="earth-drawing-caption" value="' + esc(d.caption || ('Site plan ' + (i + 1))) + '" autocomplete="off">' +
+      '<div class="mstat" data-file-status="' + esc(d.id) + '">' + esc(fileStatusText(f)) + '</div>' +
+      (f && f.status === 'uploading' ? '<div class="mprog"><span style="width:' + (f.progress || 0) + '%"></span></div>' : '') +
+      '<div class="rowbtns">' +
+      (canRetry ? '<button type="button" class="btn ghost" data-retry-drawing="' + esc(d.id) + '">Retry</button>' : '') +
+      '<button type="button" class="btn ghost" data-del-drawing="' + esc(d.id) + '" data-testid="earth-drawing-delete">Delete</button></div></div></div>';
+  }).join('');
   return commonHead(rec) +
     '<div class="card" id="liveResultsCard" data-testid="live-results"><h2>Results</h2><div id="liveResults"></div></div>' +
     rows +
     '<div class="rowbtns"><button class="btn" id="addRow" type="button">+ Row</button><button class="btn ghost" id="stdRows" type="button">Standard tank list</button></div>' +
-    '<p class="note" style="margin:8px 0 12px">Readings can be a number or N/A. There is no ohm limit on this form.</p>';
+    '<p class="note" style="margin:8px 0 12px">Readings can be a number or N/A. There is no ohm limit on this form.</p>' +
+    '<div class="card" data-testid="earth-plans"><h2>Site plans</h2>' +
+    '<button class="btn" type="button" id="addPlan" data-testid="add-site-plan">Add site plan</button>' +
+    (plans ? '<div class="planlist">' + plans + '</div>' : '<p class="note" style="margin-top:8px">Add a drawing, then mark each earth point on it.</p>') +
+    '</div>';
 }
 
 function wireTest(rec, sets) {
@@ -1875,6 +1939,185 @@ function wireTest(rec, sets) {
     await flush();
     route(true);
   };
+  wireEarthPlans(rec);
+}
+async function wireEarthPlans(rec) {
+  if (rec.type !== 'earth') return;
+  const add = $('#addPlan');
+  if (add) add.onclick = () => openEarthPlanCapture(rec);
+  app.querySelectorAll('[data-earth-pin]').forEach(b => b.onclick = () => startEarthPin(rec, +b.dataset.earthPin));
+  app.querySelectorAll('[data-drawing-cap]').forEach(el => el.oninput = () => {
+    const d = earthDrawings(rec).find(x => x.id === el.dataset.drawingCap);
+    if (!d) return;
+    d.caption = el.value;
+    queueSave('records', rec);
+  });
+  app.querySelectorAll('[data-del-drawing]').forEach(b => b.onclick = () => deleteEarthDrawing(rec, b.dataset.delDrawing));
+  app.querySelectorAll('[data-retry-drawing]').forEach(b => b.onclick = async () => {
+    await retryFile(b.dataset.retryDrawing);
+    await route(true);
+  });
+  app.querySelectorAll('[data-view-drawing]').forEach(b => b.onclick = () => viewEarthDrawing(rec, b.dataset.viewDrawing));
+}
+function openEarthPlanCapture(rec) {
+  const o = sheet('<h3>Add site plan</h3><p class="note" style="margin-bottom:8px">Photo or PDF of the drawing. A PDF uses page 1.</p>' +
+    '<div class="pick">' +
+    '<label>Take photo<input type="file" accept="image/*" capture="environment" data-testid="earth-plan-photo"></label>' +
+    '<label>Photo or PDF<input type="file" accept="image/*,application/pdf" data-testid="earth-plan-file"></label>' +
+    '</div><button class="btn ghost" id="planCapX" type="button" style="margin-top:10px">Cancel</button>');
+  $('#planCapX', o).onclick = () => o.remove();
+  o.querySelectorAll('input[type="file"]').forEach(input => {
+    input.onchange = async () => {
+      const files = [...input.files];
+      input.value = '';
+      o.remove();
+      await flush();
+      let failed = '';
+      for (const file of files) {
+        try { await addEarthDrawing(rec, file); }
+        catch (e) { failed = e.message || 'Could not add that drawing'; }
+      }
+      await route(true);
+      if (failed) toast(failed);
+    };
+  });
+}
+async function drawingBlobFromFile(file) {
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+  const isImage = /^image\//.test(file.type) || /\.(png|jpe?g|gif|webp|heic)$/i.test(file.name || '');
+  if (!isPdf && !isImage) throw new Error('Use a photo or a PDF of the site plan.');
+  if (isPdf && file.size >= 20 * 1024 * 1024) throw new Error('This PDF is 20 MB or larger.');
+  if (isImage && file.size >= 25 * 1024 * 1024) throw new Error('This photo is 25 MB or larger.');
+  if (isPdf) {
+    const raw = await copyBlob(file, 'application/pdf');
+    const rendered = await window.IHTMark.renderCurvePage(raw, { type: 'application/pdf', name: file.name }, 1);
+    const jpeg = await new Promise((res, rej) => {
+      rendered.canvas.toBlob(b => b ? res(b) : rej(new Error('Could not read that PDF')), 'image/jpeg', 0.85);
+    });
+    return (await shrink(jpeg, 1920, 0.82)).blob;
+  }
+  return (await shrink(file, 1920, 0.82)).blob;
+}
+async function addEarthDrawing(rec, file) {
+  const blob = await drawingBlobFromFile(file);
+  const id = uid();
+  const path = mediaPath(rec.projectId, rec.id, id + '.jpg');
+  rec.drawings = earthDrawings(rec);
+  const caption = 'Site plan ' + (rec.drawings.length + 1);
+  rec.drawings.push({
+    id: id, path: path, type: 'image/jpeg', caption: caption, size: blob.size,
+    takenAt: file.lastModified || Date.now(), uploadedBy: (me && me.email) || '', kind: 'site-plan'
+  });
+  await put('files', {
+    id: id, ownerStore: 'records', ownerId: rec.id, blob: blob, path: path, type: 'image/jpeg',
+    status: 'queued', progress: 0, caption: caption
+  });
+  rec.updatedAt = Date.now();
+  rec.updatedBy = (me && me.email) || '';
+  await put('records', rec);
+  scheduleSync(0);
+  return rec;
+}
+async function drawingBlob(rec, drawing) {
+  if (!drawing) return null;
+  const f = await get('files', drawing.id);
+  if (f && f.blob) return f.blob;
+  if (online && drawing.path) {
+    try { return await cloud.download(drawing.path); } catch (e) { return null; }
+  }
+  return null;
+}
+async function deleteEarthDrawing(rec, id) {
+  const drawings = earthDrawings(rec);
+  const d = drawings.find(x => x.id === id);
+  if (!d) return;
+  if (!confirm('Delete this site plan? Pins on it will be cleared.')) return;
+  rec.drawings = drawings.filter(x => x.id !== id);
+  (rec.rows || []).forEach(row => {
+    const pin = earthPin(row);
+    if (pin && pin.drawingId === id) delete row.pin;
+  });
+  rec.updatedAt = Date.now();
+  await put('records', rec);
+  await forgetMediaFile('records', rec, d);
+  scheduleSync(0);
+  await route(true);
+}
+async function startEarthPin(rec, index) {
+  const drawings = earthDrawings(rec);
+  if (!drawings.length) { toast('Add a site plan first.'); return; }
+  const row = rec.rows && rec.rows[index];
+  if (!row) return;
+  const pin = earthPin(row);
+  if (pin && drawings.some(d => d.id === pin.drawingId)) {
+    await openEarthPin(rec, index, pin.drawingId);
+    return;
+  }
+  if (drawings.length === 1) {
+    await openEarthPin(rec, index, drawings[0].id);
+    return;
+  }
+  const o = sheet('<h3>Mark ' + earthPinLabel(index) + '</h3><p class="note" style="margin-bottom:8px">Choose the drawing.</p>' +
+    drawings.map(d => '<button type="button" class="btn" data-pick-drawing="' + esc(d.id) + '" data-testid="earth-pick-drawing">' + esc(d.caption || 'Site plan') + '</button>').join('') +
+    '<button class="btn ghost" id="pickPlanX" type="button">Cancel</button>');
+  $('#pickPlanX', o).onclick = () => o.remove();
+  o.querySelectorAll('[data-pick-drawing]').forEach(b => b.onclick = async () => {
+    o.remove();
+    await openEarthPin(rec, index, b.dataset.pickDrawing);
+  });
+}
+async function openEarthPin(rec, index, drawingId) {
+  const drawing = earthDrawings(rec).find(d => d.id === drawingId);
+  const blob = await drawingBlob(rec, drawing);
+  if (!blob) { toast('This drawing is not on this phone yet. Open it again when you have signal.'); return; }
+  const pins = drawingPins(rec, drawingId).map(p => ({
+    label: p.label, x: p.x, y: p.y, active: p.n === index + 1
+  }));
+  window.IHTEarthPlan.openMarker({
+    blob: blob,
+    caption: drawing.caption || 'Site plan',
+    label: earthPinLabel(index),
+    pins: pins,
+    onDone: async placed => {
+      const row = rec.rows && rec.rows[index];
+      if (!row) return;
+      if (placed) row.pin = { drawingId: drawingId, x: placed.x, y: placed.y };
+      else delete row.pin;
+      queueSave('records', rec);
+      await flush();
+      await route(true);
+    }
+  });
+}
+async function viewEarthDrawing(rec, drawingId) {
+  const drawing = earthDrawings(rec).find(d => d.id === drawingId);
+  const blob = await drawingBlob(rec, drawing);
+  if (!blob) { toast('This drawing is not on this phone yet. Open it again when you have signal.'); return; }
+  let url = '';
+  try { url = await window.IHTEarthPlan.markedJpeg(blob, drawingPins(rec, drawingId)); }
+  catch (e) { url = blobUrl(drawingId, blob); }
+  const o = document.createElement('div');
+  o.className = 'overlay';
+  o.dataset.testid = 'earth-drawing-view';
+  o.innerHTML = '<div class="cap">' + esc(drawing.caption || 'Site plan') + '</div><div class="pic">' +
+    (url ? '<img src="' + esc(url) + '" alt="' + esc(drawing.caption || 'Site plan') + '">' : '<p class="note">This drawing is not on this phone yet.</p>') +
+    '</div><div class="acts"><button class="btn" id="planClose">Close</button></div>';
+  document.body.append(o);
+  $('#planClose', o).onclick = () => o.remove();
+}
+async function earthDrawingsForPdf(rec) {
+  const out = [];
+  for (const d of earthDrawings(rec)) {
+    const pins = drawingPins(rec, d.id);
+    const item = { caption: d.caption || 'Site plan', pins: pins.map(p => p.label) };
+    const blob = await drawingBlob(rec, d);
+    if (blob) {
+      try { item.dataUrl = await window.IHTEarthPlan.markedJpeg(blob, pins); }
+      catch (e) { /* the caption still prints if the image will not encode */ }
+    }
+    out.push(item);
+  }
+  return out;
 }
 
 
