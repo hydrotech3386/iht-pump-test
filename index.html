@@ -170,7 +170,7 @@ details.fold>summary::before{content:"+";width:1em;color:var(--ink);font-size:18
 details.fold[open]>summary::before{content:"–"}
 details.fold[open]>summary{margin-bottom:8px}
 .mark-overlay .mark-stage{flex:1;min-height:0;position:relative;overflow:hidden;background:#111;touch-action:none}
-.mark-overlay .mark-stage canvas[data-testid="mark-canvas"]{display:block;width:100%;height:100%}
+.mark-overlay .mark-stage canvas[data-testid="mark-canvas"],.earth-plan-stage canvas{display:block;width:100%;height:100%}
 .mark-cross{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border:2px solid #e94560;border-radius:50%;pointer-events:none;box-shadow:0 0 0 1px #fff}
 .mark-loupe{position:absolute;width:120px;height:120px;border-radius:50%;pointer-events:none;z-index:2}
 .mark-bar{display:grid;grid-template-columns:1fr auto;gap:8px;padding:10px 12px}
@@ -186,13 +186,21 @@ details.fold[open]>summary{margin-bottom:8px}
 .plandraw{display:grid;grid-template-columns:88px 1fr;gap:10px;align-items:start}
 .planthumb{position:relative;padding:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#000;aspect-ratio:1}
 .planthumb img{display:block;width:100%;height:100%;object-fit:cover}
-.planthumb .planpin{position:absolute;transform:translate(-50%,-50%);min-width:18px;height:18px;padding:0 3px;border-radius:99px;background:#e94560;color:#fff;font-size:9px;font-weight:700;line-height:18px;text-align:center;pointer-events:none}
+.planthumb .planpin{position:absolute;transform:translate(-50%,-100%);min-width:12px;height:12px;padding:0 2px;border-radius:99px;background:#e94560;color:#fff;font-size:8px;font-weight:700;line-height:12px;text-align:center;pointer-events:none}
+.planthumb .planpin:after{content:"";position:absolute;left:50%;bottom:-4px;margin-left:-3px;border:3px solid transparent;border-top-color:#e94560;border-bottom:0}
+.earthcrop{font-size:12px;color:var(--warn);margin-top:6px}
 .planmeta .in{min-height:40px;padding:8px 10px}
 .planmeta .rowbtns{margin-top:6px}
 .planmeta .btn{min-height:40px}
-.earth-plan-overlay .earth-plan-hint{padding:0 14px 8px}
+.earth-plan-overlay .earth-plan-hint{padding:0 14px 6px}
 .earth-plan-bar{grid-template-columns:1fr 1fr}
 .earth-plan-bar .btn.ghost{grid-column:auto}
+.earth-zoom{display:flex;gap:6px;padding:0 12px 8px}
+.earth-zoom .btn{flex:none;width:auto;min-width:44px;min-height:40px;padding:0 12px}
+.earth-view-bar{grid-template-columns:1fr 1fr}
+.earth-view-bar .btn.primary{grid-column:1/-1}
+.earth-crop-warn{padding:0 14px 6px;color:var(--warn)}
+.planthumb.cropped img{position:absolute;max-width:none;object-fit:fill}
 </style>
 </head>
 <body>
@@ -1905,6 +1913,15 @@ function drawingPins(rec, drawingId) {
     return { n: i + 1, label: earthPinLabel(i), x: pin.x, y: pin.y };
   }).filter(Boolean);
 }
+function earthCrop(drawing) {
+  return window.IHTEarthPlan && window.IHTEarthPlan.normalizeCrop
+    ? window.IHTEarthPlan.normalizeCrop(drawing && drawing.crop)
+    : null;
+}
+function pinOnCrop(pin, crop) {
+  if (!crop) return true;
+  return window.IHTEarthPlan.pinInCrop(pin, crop);
+}
 function earthBody(rec, fileMap, project) {
   fileMap = fileMap || {};
   const drawings = earthDrawings(rec);
@@ -1924,15 +1941,28 @@ function earthBody(rec, fileMap, project) {
     const f = fileMap[d.id];
     const url = f && f.blob ? blobUrl(d.id, f.blob) : '';
     const pins = drawingPins(rec, d.id);
-    const marks = pins.map(p => '<span class="planpin" style="left:' + (p.x * 100) + '%;top:' + (p.y * 100) + '%">' + esc(p.label) + '</span>').join('');
+    const crop = earthCrop(d);
+    const marks = pins.filter(p => pinOnCrop(p, crop)).map(p => {
+      const x = crop ? ((p.x - crop.x) / crop.w) : p.x;
+      const y = crop ? ((p.y - crop.y) / crop.h) : p.y;
+      return '<span class="planpin" style="left:' + (x * 100) + '%;top:' + (y * 100) + '%">' + esc(p.label) + '</span>';
+    }).join('');
+    const imgStyle = crop
+      ? ' style="width:' + (100 / crop.w) + '%;height:' + (100 / crop.h) + '%;left:' + (-crop.x / crop.w * 100) + '%;top:' + (-crop.y / crop.h * 100) + '%"'
+      : '';
     const preview = url
-      ? '<img src="' + esc(url) + '" alt="">' + marks
+      ? '<img src="' + esc(url) + '" alt=""' + imgStyle + '>' + marks
       : '<div class="note" style="height:72px;display:flex;align-items:center;justify-content:center">Drawing</div>';
+    const outside = crop ? pins.filter(p => !pinOnCrop(p, crop)) : [];
+    const warn = outside.length
+      ? '<p class="earthcrop" data-testid="earth-crop-outside-' + i + '">' + esc(outside.map(p => p.label).join(', ') + (outside.length === 1 ? ' is' : ' are') + ' outside the crop.') + '</p>'
+      : '';
     const canRetry = f && (f.status === 'error' || f.status === 'failed');
     return '<div class="plandraw" data-testid="earth-drawing">' +
-      '<button type="button" class="planthumb" data-view-drawing="' + esc(d.id) + '" data-testid="earth-drawing-thumb" aria-label="View ' + esc(d.caption || 'site plan') + '">' + preview + '</button>' +
+      '<button type="button" class="planthumb' + (crop ? ' cropped' : '') + '" data-view-drawing="' + esc(d.id) + '" data-testid="earth-drawing-thumb" aria-label="View ' + esc(d.caption || 'site plan') + '">' + preview + '</button>' +
       '<div class="planmeta">' +
       '<input class="in" data-drawing-cap="' + esc(d.id) + '" data-testid="earth-drawing-caption" value="' + esc(d.caption || ('Site plan ' + (i + 1))) + '" autocomplete="off">' +
+      warn +
       '<div class="mstat" data-file-status="' + esc(d.id) + '">' + esc(fileStatusText(f)) + '</div>' +
       (f && f.status === 'uploading' ? '<div class="mprog"><span style="width:' + (f.progress || 0) + '%"></span></div>' : '') +
       '<div class="rowbtns">' +
@@ -2321,6 +2351,7 @@ async function openEarthPin(rec, index, drawingId) {
     caption: drawing.caption || 'Site plan',
     label: earthPinLabel(index),
     pins: pins,
+    crop: earthCrop(drawing),
     onDone: async placed => {
       const row = rec.rows && rec.rows[index];
       if (!row) return;
@@ -2336,26 +2367,31 @@ async function viewEarthDrawing(rec, drawingId) {
   const drawing = earthDrawings(rec).find(d => d.id === drawingId);
   const blob = await drawingBlob(rec, drawing);
   if (!blob) { toast('This drawing is not on this phone yet. Open it again when you have signal.'); return; }
-  let url = '';
-  try { url = await window.IHTEarthPlan.markedJpeg(blob, drawingPins(rec, drawingId)); }
-  catch (e) { url = blobUrl(drawingId, blob); }
-  const o = document.createElement('div');
-  o.className = 'overlay';
-  o.dataset.testid = 'earth-drawing-view';
-  o.innerHTML = '<div class="cap">' + esc(drawing.caption || 'Site plan') + '</div><div class="pic">' +
-    (url ? '<img src="' + esc(url) + '" alt="' + esc(drawing.caption || 'Site plan') + '">' : '<p class="note">This drawing is not on this phone yet.</p>') +
-    '</div><div class="acts"><button class="btn" id="planClose">Close</button></div>';
-  document.body.append(o);
-  $('#planClose', o).onclick = () => o.remove();
+  window.IHTEarthPlan.openViewer({
+    blob: blob,
+    caption: drawing.caption || 'Site plan',
+    pins: drawingPins(rec, drawingId),
+    crop: earthCrop(drawing),
+    onCrop: crop => {
+      if (crop) drawing.crop = crop;
+      else delete drawing.crop;
+      queueSave('records', rec);
+    },
+    onClearCrop: () => {
+      delete drawing.crop;
+      queueSave('records', rec);
+    },
+    onClose: () => { route(true); }
+  });
 }
 async function earthDrawingsForPdf(rec) {
   const out = [];
   for (const d of earthDrawings(rec)) {
     const pins = drawingPins(rec, d.id);
-    const item = { caption: d.caption || 'Site plan', pins: pins.map(p => p.label) };
+    const item = { caption: d.caption || 'Site plan', pins: pins.map(p => p.label), crop: earthCrop(d) };
     const blob = await drawingBlob(rec, d);
     if (blob) {
-      try { item.dataUrl = await window.IHTEarthPlan.markedJpeg(blob, pins); }
+      try { item.dataUrl = await window.IHTEarthPlan.markedJpeg(blob, pins, item.crop); }
       catch (e) { /* the caption still prints if the image will not encode */ }
     }
     out.push(item);

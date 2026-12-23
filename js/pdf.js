@@ -580,7 +580,14 @@ function ensure(doc, y, need) {
     drawings.forEach(function (d) {
       if (!d) return;
       try {
-        doc.addPage();
+        let ratio = 1;
+        if (d.dataUrl) {
+          try {
+            const props = doc.getImageProperties(d.dataUrl);
+            if (props && props.width && props.height) ratio = props.width / props.height;
+          } catch (e) { /* keep portrait if the size cannot be read */ }
+        }
+        doc.addPage('a4', ratio > 1.15 ? 'l' : 'p');
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(14);
         doc.setTextColor(20);
@@ -596,14 +603,8 @@ function ensure(doc, y, need) {
         const maxH = pageH - 48;
         let w = maxW, h = maxH;
         if (d.dataUrl) {
-          try {
-            const props = doc.getImageProperties(d.dataUrl);
-            if (props && props.width && props.height) {
-              const ratio = props.width / props.height;
-              h = w / ratio;
-              if (h > maxH) { h = maxH; w = h * ratio; }
-            }
-          } catch (e) { /* use the full frame if the size cannot be read */ }
+          h = w / ratio;
+          if (h > maxH) { h = maxH; w = h * ratio; }
           const x = 14 + (maxW - w) / 2;
           doc.addImage(d.dataUrl, 'JPEG', x, 26, w, h, undefined, 'FAST');
         } else {
